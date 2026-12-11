@@ -798,3 +798,27 @@ APK 大小：755,972 字节（约 738 KB）
   （外观与主题 / 触感反馈 / 笔记工具 / 护眼模式 / 阅读增强）→ 内容过滤 1 行 → 使用与支持
 - 悬浮球设置：三个开关 + 「长按设置球打开」（多账号 / 笔记工具，默认笔记工具）
 - 编译：assembleCoexistRelease 通过，无新增 error（仅原有的 deprecation / unchecked 提示）
+
+H17 r14：修「进笔记详情页只剩评论、图片被顶掉」。
+   根因：首页布局脚本 isHome() 用的是 path.indexOf('/explore') === 0，
+   而笔记详情 URL 正是 /explore/{笔记id}，于是整套首页规则（顶栏折叠、
+   信息流链 margin/padding 归零、tightenTop 写下的负 margin-top）全压在详情页上，
+   详情图片被顶出屏幕，只剩评论区。
+   改法：isHome() 只认 "/" 与 "/explore"（含尾斜杠）；新增 isNoteDetail() 识别
+   /explore/{id}、/discovery/item/{id}、/red_video/{id}；离开首页时额外撤销
+   tightenTop 的 margin-top（它没走 remember() 那套），并把首页上按选择器/几何位置
+   临时隐藏的节点（放大镜、发布入口等）记进 softHidden 一并还原 display，
+   避免它们的 display:none 带到详情页；进详情页时把残留 scrollY 复位一次。
+
+H18 ui_extend r5 + MainActivity：修「详情页看大图后按返回直接回首页」。
+   根因：onBackPressed 在 mediaViewerActive 时执行 setMediaViewerActive(false) 后
+   顺手 goBack()，而图片查看器不是 history 条目，goBack 直接跨过详情页回到首页。
+   改法：
+   · 网页侧新增 window.__bataredHandleBack()：先关我们自己的 #batared-media-viewer /
+     #batared-fullscreen-video，再按「fixed/absolute + 覆盖七成屏 + 内含大图」找出
+     站点自己的图片查看器并点它的关闭按钮，退而求其次发 ESC、点遮罩、最后只做视觉隐藏；
+     返回 true 表示已处理。
+   · 原生 onBackPressed 先 evaluateJavascript 问这个函数（带递增 token 丢弃过期回调，
+     另有 350ms 超时兜底，防止网页无响应时返回键失效）：true 就停在本页，
+     false 才走 performBack()。performBack() 里 mediaViewerActive 分支改为只收浮层、
+     不再 goBack()。

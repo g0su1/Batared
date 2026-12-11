@@ -168,6 +168,8 @@
                 private volatile long lastVideoMediaAt;
                 private LinearLayout loadingOverlay;
                 private boolean mediaViewerActive;
+                /* 2.2.0：返回键要等网页告诉我们「浮层关掉了没有」，用递增 token 丢弃过期回调 */
+                private long backProbeToken;
                 private boolean noteAnimationPending;
                 private boolean noteAnimationRunning;
                 private int noteContentPollAttempts;
@@ -5925,9 +5927,53 @@
 /* 5380 */              hideVideoView();
 /* 5381 */              return;
                     }
-/* 5383 */          if (this.mediaViewerActive && this.webView != null) {
-/* 5384 */              setMediaViewerActive(false);
-/* 5385 */              this.webView.goBack();
+                    /* 2.2.0：先问网页有没有该关的浮层（图片查看器 / 全屏视频）。
+                       以前这里直接 goBack，而图片查看器不是 history 条目，一按就跳回首页。 */
+                    if (this.webView != null) {
+                        final long token = ++this.backProbeToken;
+                        final boolean[] done = {false};
+                        this.webView.evaluateJavascript(
+                                "(function(){try{var h=window.__bataredHandleBack;"
+                                + "return (typeof h==='function'&&h())?'1':'0';}catch(e){return '0';}})();",
+                                new ValueCallback<String>() {
+                                    @Override
+                                    public void onReceiveValue(String value) {
+                                        if (token != backProbeToken || done[0]) {
+                                            return;
+                                        }
+                                        done[0] = true;
+                                        if (value != null && value.indexOf('1') >= 0) {
+                                            /* 网页已经把浮层关掉，停在当前页 */
+                                            setMediaViewerActive(false);
+                                            return;
+                                        }
+                                        performBack();
+                                    }
+                                });
+                        /* 网页没响应（正在加载 / 进程卡住）时不能让返回键失效 */
+                        this.webView.postDelayed(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (token != backProbeToken || done[0]) {
+                                    return;
+                                }
+                                done[0] = true;
+                                performBack();
+                            }
+                        }, 350L);
+                        return;
+                    }
+                    performBack();
+                }
+
+                /* 真正的后退逻辑（网页确认没有浮层可关之后才走到这里） */
+                private void performBack() {
+                    if (this.mediaViewerActive && this.webView != null) {
+                        /* 兜底：网页没接住时只收浮层，绝不 goBack */
+                        setMediaViewerActive(false);
+                        this.webView.evaluateJavascript(
+                                "(function(){try{window.__bataredCloseMediaViewer"
+                                + "&&window.__bataredCloseMediaViewer();}catch(e){}})();", null);
                     } else if (this.webView != null && this.webView.canGoBack()) {
                         // 2.0.2：只在当前栏目内后退，跨底栏则拦住
                         if (canGoBackWithinTab()) {

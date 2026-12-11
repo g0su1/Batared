@@ -10,12 +10,14 @@
  * 2. 屏幕顶部下滑刷新：复用网页右下角刷新悬浮球（div.reload）的点击逻辑。
  *    r4：把刷新函数挂到 window.__bataredRefresh，供原生「点底栏首页刷新」调用
  *        （网页那个刷新悬浮球已经在首页隐藏了）。
+ * 3. r5：暴露 window.__bataredHandleBack，原生返回键先问它——详情页点开图片后按返回，
+ *    原来直接 goBack 会跳回首页（查看器不是 history 条目），现在先关查看器、留在详情页。
  */
 (function () {
-    if (window.__bataredUiExtendVersion === '2.2.0-r4') {
+    if (window.__bataredUiExtendVersion === '2.2.0-r5') {
         return;
     }
-    window.__bataredUiExtendVersion = '2.2.0-r4';
+    window.__bataredUiExtendVersion = '2.2.0-r5';
 
     var bridge = function () {
         return window.XhsNativeBridge || null;
@@ -328,6 +330,226 @@
         document.addEventListener('touchcancel', onTouchEnd, {passive: true});
     } catch (e) {
     }
+
+    /* ============ 3. 返回键：先关浮层，再交给原生退回上一页 ============
+       r5：详情页点开图片后按返回，原来直接 goBack 到首页（图片查看器不是 history 条目）。
+       现在原生先问这里：能关就关掉并停在详情页，关不掉才真的后退。 */
+
+    var VIEWER_SKIP = /note-slider|slider|thumbnail|avatar|icon|emoji|logo|badge|comment/i;
+    var CLOSE_HINT = /close|Close|关闭/i;
+
+    function hasCloseControl(el) {
+        try {
+            var nodes = el.querySelectorAll('[class],[aria-label],[title]');
+            for (var i = 0; i < nodes.length && i < 400; i++) {
+                var n = nodes[i];
+                var key = String(n.className || '') + ' '
+                        + String(n.getAttribute('aria-label') || '') + ' '
+                        + String(n.getAttribute('title') || '');
+                if (CLOSE_HINT.test(key)) {
+                    return true;
+                }
+                var text = String(n.textContent || '').trim();
+                if (text === '×' || text === '✕' || text === '✖' || text === 'X') {
+                    return true;
+                }
+            }
+        } catch (e) {
+        }
+        return false;
+    }
+
+    /* 最稳的一路：从屏幕中心命中的节点往上找「全屏 + 含图片 + 有关闭控件」的那层。
+       站点给查看器的 class 名千变万化，几何 + 关闭控件比类名靠谱。 */
+    function viewerAtPoint() {
+        var vw = window.innerWidth || 360;
+        var vh = window.innerHeight || 640;
+        var el;
+        try {
+            el = document.elementFromPoint(vw * 0.5, vh * 0.45);
+        } catch (e) {
+            return null;
+        }
+        var guard = 0;
+        while (el && el !== document.body && el !== document.documentElement && guard++ < 14) {
+            if (el.id === 'batared-media-viewer' || el.id === 'batared-fullscreen-video') {
+                return null;
+            }
+            var cs;
+            try {
+                cs = window.getComputedStyle(el);
+            } catch (e2) {
+                return null;
+            }
+            if ((cs.position === 'fixed' || cs.position === 'absolute')
+                    && cs.display !== 'none' && cs.visibility !== 'hidden') {
+                var r = el.getBoundingClientRect();
+                if (r && r.width >= vw * 0.8 && r.height >= vh * 0.7) {
+                    if (el.querySelector('img,video') && hasCloseControl(el)) {
+                        log('back: viewer found by geometry (' + String(el.className || '').slice(0, 40) + ')');
+                        return el;
+                    }
+                }
+            }
+            el = el.parentElement;
+        }
+        return null;
+    }
+
+    /* 站点自己的图片查看器：fixed/absolute、覆盖大半屏、里面有一张大图 */
+    function findSiteViewer() {
+        var nodes;
+        try {
+            nodes = document.querySelectorAll(
+                    '[class*="viewer"],[class*="Viewer"],[class*="lightbox"],[class*="Lightbox"],'
+                    + '[class*="image-modal"],[class*="imageModal"],[class*="preview-mask"],'
+                    + '[id*="viewer"],[id*="lightbox"]');
+        } catch (e) {
+            return null;
+        }
+        var vw = window.innerWidth || 360;
+        var vh = window.innerHeight || 640;
+        for (var i = 0; i < nodes.length; i++) {
+            var el = nodes[i];
+            if (!el || el.nodeType !== 1) {
+                continue;
+            }
+            if (el.id === 'batared-media-viewer' || el.id === 'batared-fullscreen-video'
+                    || (el.closest && el.closest('#batared-media-viewer'))) {
+                continue;
+            }
+            var key = String(el.className || '') + ' ' + String(el.id || '');
+            if (VIEWER_SKIP.test(key)) {
+                continue;
+            }
+            var cs;
+            try {
+                cs = window.getComputedStyle(el);
+            } catch (e2) {
+                continue;
+            }
+            if (cs.display === 'none' || cs.visibility === 'hidden') {
+                continue;
+            }
+            if (cs.position !== 'fixed' && cs.position !== 'absolute') {
+                continue;
+            }
+            var r;
+            try {
+                r = el.getBoundingClientRect();
+            } catch (e3) {
+                continue;
+            }
+            if (!r || r.width < vw * 0.7 || r.height < vh * 0.6) {
+                continue;
+            }
+            var img = el.querySelector('img');
+            if (!img) {
+                continue;
+            }
+            var ir = img.getBoundingClientRect();
+            if (!ir || ir.width < vw * 0.4 || ir.height < vh * 0.2) {
+                continue;
+            }
+            return el;
+        }
+        return null;
+    }
+
+    /* 同一个查看器第一次按返回只走「正常关闭」；若第二次按下它还没消失，才做视觉隐藏兜底。
+       这样不会因为 Vue 卸载晚一拍就把站点节点强行 display:none。 */
+    var lastViewer = null;
+    var lastViewerAt = 0;
+
+    function clickCloseControl(viewer) {
+        var selectors = ['.close', '.close-btn', '.close-btn-wrapper',
+            '[class*="close"]', '[class*="Close"]', 'svg[class*="close"]'];
+        for (var i = 0; i < selectors.length; i++) {
+            var btn;
+            try {
+                btn = viewer.querySelector(selectors[i]);
+            } catch (e) {
+                continue;
+            }
+            if (!btn) {
+                continue;
+            }
+            try {
+                btn.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+                log('back: click close ' + selectors[i]);
+                return true;
+            } catch (e2) {
+            }
+        }
+        /* 文字是 × / ✕ / ✖ 的关闭按钮 */
+        try {
+            var nodes = viewer.querySelectorAll('div,span,i,button,a,svg');
+            for (var k = 0; k < nodes.length && k < 400; k++) {
+                var t = String(nodes[k].textContent || '').trim();
+                if (t === '×' || t === '✕' || t === '✖') {
+                    nodes[k].dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+                    log('back: click text close');
+                    return true;
+                }
+            }
+        } catch (e3) {
+        }
+        return false;
+    }
+
+    function closeSiteViewer(viewer) {
+        var now = Date.now();
+        var repeat = (viewer === lastViewer) && (now - lastViewerAt < 2000);
+        lastViewer = viewer;
+        lastViewerAt = now;
+        if (!repeat && clickCloseControl(viewer)) {
+            return true;
+        }
+        /* 再试 ESC 与点遮罩 */
+        try {
+            document.dispatchEvent(new KeyboardEvent('keydown',
+                    {key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true}));
+        } catch (e4) {
+        }
+        try {
+            viewer.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+        } catch (e5) {
+        }
+        if (!repeat) {
+            log('back: site viewer esc/backdrop');
+            return true;
+        }
+        /* 连按两次都没关掉 → 视觉隐藏，避免返回键空转 */
+        try {
+            viewer.style.setProperty('display', 'none', 'important');
+            log('back: site viewer force-hidden');
+        } catch (e6) {
+        }
+        return true;
+    }
+
+    /* 原生 onBackPressed 调这里：返回 true = 已经处理掉，不要再后退 */
+    window.__bataredHandleBack = function () {
+        try {
+            if (document.getElementById('batared-media-viewer')
+                    || document.getElementById('batared-fullscreen-video')) {
+                if (typeof window.__bataredCloseMediaViewer === 'function') {
+                    window.__bataredCloseMediaViewer();
+                    log('back: closed batared overlay');
+                    return true;
+                }
+            }
+        } catch (e) {
+        }
+        try {
+            var viewer = viewerAtPoint() || findSiteViewer();
+            if (viewer) {
+                return closeSiteViewer(viewer);
+            }
+        } catch (e2) {
+        }
+        return false;
+    };
 
     /* ============ 持续维护：菜单重建后自动补回 ============ */
 

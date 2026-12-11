@@ -18,8 +18,8 @@ android {
         applicationId 'com.batared'
         minSdk 24
         targetSdk 34
-        versionCode 232
-        versionName '2.2.0'
+        versionCode 233
+        versionName '2.2.1'
         vectorDrawables.useSupportLibrary = true
     }
 

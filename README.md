@@ -84,7 +84,7 @@ app/src/main/
 
 ## 版本
 
-当前 `2.2.0`（versionCode 232）。逐版变更见 [README-Batared.md](README-Batared.md) 与 [VERSION.txt](VERSION.txt)。
+当前 `2.2.1`（versionCode 233）。逐版变更见 [README-Batared.md](README-Batared.md) 与 [VERSION.txt](VERSION.txt)。
 
 ## 免责声明
 

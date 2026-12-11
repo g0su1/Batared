@@ -24,9 +24,15 @@
  *   - r13：去掉首页右侧两个悬浮入口——网页的刷新球（.reload，刷新改由「点底栏首页」触发）
  *          和发布/图片按钮（深色圆角方块那类，按「贴右 + fixed/absolute」实测判定）。
  *          刷新球只是 display:none，元素还在，顶部下滑刷新 / 底栏首页刷新照旧能点它。
+ *   - r14：修 r10~r13 的连带伤害——笔记详情页被当成首页，整套首页规则（顶栏折叠、
+ *          信息流链归零、tightenTop 的负 margin）全压在详情页上，结果详情图片被顶出屏幕、
+ *          只剩评论。根因：isHome() 用的是 path.indexOf('/explore') === 0，而详情页 URL
+ *          正是 /explore/{笔记id}。现在只认 / 和 /explore（含尾斜杠），详情页一律还原。
+ *          离开首页时额外撤销 tightenTop 写下的 margin-top（它没走 remember() 那套）。
+ *          进详情页时把残留滚动位置复位到顶部一次，避免继承信息流的 scrollY。
  */
 (function () {
-    var VERSION = '2.2.0-r13';
+    var VERSION = '2.2.0-r14';
     if (window.__bataredHomeLayout === VERSION) {
         return;
     }
@@ -151,9 +157,20 @@
         }
     }
 
+    /* r14：只认信息流首页。笔记详情的 URL 是 /explore/{id}，用 indexOf('/explore')===0
+       会把详情页也圈进来，整套首页规则压上去（顶栏折叠 + 信息流链归零 + 负 margin），
+       于是详情图片被顶出屏幕、只剩评论。这里必须精确匹配。 */
     function isHome() {
         var path = String(location.pathname || '/');
-        return path === '/' || path === '/explore' || path.indexOf('/explore') === 0;
+        return path === '/' || path === '/explore' || path === '/explore/';
+    }
+
+    /* r14：笔记详情路径（Java 侧 isNotePageUrl 的同一套规则） */
+    function isNoteDetail() {
+        var path = String(location.pathname || '/');
+        return /^\/explore\/[^/]+\/?$/.test(path)
+                || /^\/discovery\/item\/(?:sgh\/)?[^/]+\/?$/.test(path)
+                || /^\/red_video\/[^/]+\/?$/.test(path);
     }
 
     /* ---------------- 行内顶栏压制（站点主题注入会回写 height:36px 行内 !important） ---------------- */
@@ -222,6 +239,35 @@
         touched.length = 0;
     }
 
+    /* r14：首页上按选择器/几何位置临时隐藏的节点（放大镜、发布入口等）也要能还原，
+       否则它们的 display:none 会跟着带到详情页，把详情页上同类元素一起盖掉。 */
+    var softHidden = [];
+
+    function softHide(el) {
+        if (!el || el.__btSoftHidden !== undefined) {
+            return;
+        }
+        el.__btSoftHidden = el.style.getPropertyValue('display');
+        el.style.setProperty('display', 'none', 'important');
+        softHidden.push(el);
+    }
+
+    function restoreSoftHidden() {
+        for (var i = 0; i < softHidden.length; i++) {
+            var el = softHidden[i];
+            if (!el) {
+                continue;
+            }
+            if (el.__btSoftHidden) {
+                el.style.setProperty('display', el.__btSoftHidden, '');
+            } else {
+                el.style.removeProperty('display');
+            }
+            el.__btSoftHidden = undefined;
+        }
+        softHidden.length = 0;
+    }
+
     /* ---------------- 顶部放大镜兜底 ---------------- */
     var SEARCHISH = /search|magnif|搜索/i;
 
@@ -260,7 +306,7 @@
             if (rect.top > 180 || rect.bottom < -20) {
                 continue;
             }
-            el.style.setProperty('display', 'none', 'important');
+            softHide(el);
         }
     }
 
@@ -542,7 +588,7 @@
             if (r.left < w * 0.55) {
                 continue;
             }
-            el.style.setProperty('display', 'none', 'important');
+            softHide(el);
         }
         hideRightFloatingIcons();
     }
@@ -602,11 +648,66 @@
             if (!hasIcon && String(cs.backgroundImage || 'none') === 'none') {
                 continue;
             }
-            el.style.setProperty('display', 'none', 'important');
+            softHide(el);
         }
     }
 
+    /* r14：tightenTop 的 margin-top 没走 remember() 那套，这里单独撤回 */
+    function restoreFeedShift() {
+        var feed = feedRoot();
+        if (!feed) {
+            return;
+        }
+        if (typeof feed.__btMarginOrig === 'string') {
+            if (feed.__btMarginOrig) {
+                feed.style.setProperty('margin-top', feed.__btMarginOrig, 'important');
+            } else {
+                feed.style.removeProperty('margin-top');
+            }
+        }
+        feed.__btShift = 0;
+        feed.__btGapAtShift = null;
+        feed.__btGiveUp = false;
+        feed.__btMarginOrig = null;
+    }
+
+    /* r14：从信息流点进笔记时，SPA 复用同一个滚动容器，scrollY 会被带过去，
+       详情页一进来就停在评论那一段、图片在屏幕外。进详情时复位一次。 */
+    function resetScrollForDetail() {
+        try {
+            window.scrollTo(0, 0);
+        } catch (e) {
+        }
+        try {
+            var se = document.scrollingElement || document.documentElement;
+            if (se && se.scrollTop) {
+                se.scrollTop = 0;
+            }
+        } catch (e) {
+        }
+        try {
+            var node = document.querySelector('.note-container,.note-detail,.media-container');
+            while (node && node !== document.body && node !== root) {
+                if (node.scrollTop) {
+                    node.scrollTop = 0;
+                }
+                node = node.parentElement;
+            }
+        } catch (e) {
+        }
+    }
+
+    var lastPath = String(location.pathname || '/');
+
     function apply() {
+        var path = String(location.pathname || '/');
+        if (path !== lastPath) {
+            lastPath = path;
+            if (isNoteDetail()) {
+                setTimeout(resetScrollForDetail, 0);
+                setTimeout(resetScrollForDetail, 120);
+            }
+        }
         if (!isHome()) {
             if (root.classList.contains(HOOK)) {
                 root.classList.remove(HOOK);
@@ -614,6 +715,14 @@
                     restoreTop();
                 } catch (e) {
                 }
+            }
+            try {
+                restoreFeedShift();
+            } catch (e) {
+            }
+            try {
+                restoreSoftHidden();
+            } catch (e) {
             }
             return;
         }
