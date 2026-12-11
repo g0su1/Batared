@@ -848,3 +848,10 @@ H19 r15：从详情返回首页时回到原来那张笔记的位置，不再跳�
    · resetScrollForDetail 增加 isNoteDetail() 保护，避免延时器晚于路由切换执行、把首页拨回顶部。
    坑：滚动量取值不能用 `scrollTop || pageYOffset` —— scrollTop 为 0 时会把另一边的
    旧值取过来，导致误判「已恢复」；取两者较大值。
+
+【发布】2.2.2 (234) 已推送 g0su1/Batared
+   commit  8dc1543（main）
+   Release https://github.com/g0su1/Batared/releases/tag/v2.2.2  (id 477699977)
+   资产    Batared-2.2.2-arm64-v8a.apk  768,721 B  state=uploaded
+           sha256 b96cbdd34097d55521975168c83b788794ba5ab6bc6f2b8babf5a4efeb3944bc
+   匿名下载回比对 sha256 一致；aapt2 badging 234-2.2.2。
