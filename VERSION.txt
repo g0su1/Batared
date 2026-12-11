@@ -822,3 +822,12 @@ H18 ui_extend r5 + MainActivity：修「详情页看大图后按返回直接回�
      另有 350ms 超时兜底，防止网页无响应时返回键失效）：true 就停在本页，
      false 才走 performBack()。performBack() 里 mediaViewerActive 分支改为只收浮层、
      不再 goBack()。
+
+【发布】2.2.1 (233) 已推送 g0su1/Batared
+   commit  c83d343（main，已 push）
+   Release https://github.com/g0su1/Batared/releases/tag/v2.2.1  (id 477668961)
+   资产    Batared-2.2.1-arm64-v8a.apk  765,985 B  state=uploaded
+           sha256 ef0027108c2af2fafcc86d3e2f0984b0272a06b9520564300d01c6c8f5a2a924
+   只传正式包、不传 -debug 包（避免安装器按字母序挑到 debug 版）。
+   发布时 target_commitish 必须用分支名 "main"，传短 SHA 会被 GitHub 判为
+   "invalid target_commitish" 并连带报 "tag_name is not a valid tag"。
