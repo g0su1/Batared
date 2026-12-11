@@ -831,3 +831,20 @@ H18 ui_extend r5 + MainActivity：修「详情页看大图后按返回直接回�
    只传正式包、不传 -debug 包（避免安装器按字母序挑到 debug 版）。
    发布时 target_commitish 必须用分支名 "main"，传短 SHA 会被 GitHub 判为
    "invalid target_commitish" 并连带报 "tag_name is not a valid tag"。
+
+H19 r15：从详情返回首页时回到原来那张笔记的位置，不再跳回顶部。
+   根因：r14 为保证详情页图片可见，进入详情时主动 scrollTo(0,0)（resetScrollForDetail），
+   首页的滚动位置就此丢失；返回时站点重建/复用首页都停在顶部。
+   改法：
+   · 点卡片那一刻（document click 捕获阶段，早于站点 pushState/渲染）记快照：
+     滚动量 + 「视口内最上方那张卡」的 note id 与其 top 偏移（ITEM_SELECTOR 里
+     a[href] 提取 note id，退化 data-index）；
+   · 卡片不是 <a>（JS 导航）时，路由变化瞬间补记一次（3 秒内已有的快照不覆盖）；
+   · 返回首页时按锚点还原而不是裸 scrollTop —— 返回前后内容高度会变（header 重新
+     折叠、图片懒加载），锚点法每拍重算「目标卡应落在哪个视口位置」；
+   · 多拍校正（最多 8 拍 / 1.6s），每拍自检：上一拍是我们写的值、这一拍却变了，
+     或收到 touchstart/touchmove/mousedown/wheel/keydown，立即停手，不跟用户抢手势；
+   · 第一拍发现位置已经对了（站点自己恢复了）就不碰。
+   · resetScrollForDetail 增加 isNoteDetail() 保护，避免延时器晚于路由切换执行、把首页拨回顶部。
+   坑：滚动量取值不能用 `scrollTop || pageYOffset` —— scrollTop 为 0 时会把另一边的
+   旧值取过来，导致误判「已恢复」；取两者较大值。

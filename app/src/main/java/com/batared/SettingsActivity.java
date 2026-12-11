@@ -55,7 +55,7 @@
                 private static final String ALIPAY_PACKAGE = "com.eg.android.AlipayGphone";
                 private static final String ALIPAY_QR_URL = "https://qr.alipay.com/fkx11954raq5fqdad2rh489";
                 private static final int BRAND_COLOR = Color.rgb(255, 36, 66);
-                private static final int DISPLAY_BUILD_NUMBER = 233;
+                private static final int DISPLAY_BUILD_NUMBER = 234;
                 private static final int SECRET_TAP_COUNT = 7;
                 private static final long SECRET_TAP_WINDOW_MS = 1200;
                 public static final String EXTRA_DARK_MODE = "extra_dark_mode";

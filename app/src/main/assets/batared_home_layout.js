@@ -30,9 +30,14 @@
  *          正是 /explore/{笔记id}。现在只认 / 和 /explore（含尾斜杠），详情页一律还原。
  *          离开首页时额外撤销 tightenTop 写下的 margin-top（它没走 remember() 那套）。
  *          进详情页时把残留滚动位置复位到顶部一次，避免继承信息流的 scrollY。
+ *   - r15：从详情返回首页时回到「原来那张笔记」的位置，不再跳回顶部。
+ *          根因：r14 为保证详情页图片可见，进详情时主动 scrollTo(0,0)，首页位置被丢弃。
+ *          改法：点卡片那一刻（click 捕获阶段，早于站点 pushState）记下滚动量与
+ *          「视口最上方那张卡（note id）」作为锚点；返回首页后按锚点还原，
+ *          多轮校正 + 用户一滑动就立即放弃，不会把人拽回去。
  */
 (function () {
-    var VERSION = '2.2.0-r14';
+    var VERSION = '2.2.0-r15';
     if (window.__bataredHomeLayout === VERSION) {
         return;
     }
@@ -674,6 +679,10 @@
     /* r14：从信息流点进笔记时，SPA 复用同一个滚动容器，scrollY 会被带过去，
        详情页一进来就停在评论那一段、图片在屏幕外。进详情时复位一次。 */
     function resetScrollForDetail() {
+        /* r15：定时器可能晚于路由切回首页才执行，先把首页的位置拨回顶部就坏了 */
+        if (!isNoteDetail()) {
+            return;
+        }
         try {
             window.scrollTo(0, 0);
         } catch (e) {
@@ -697,15 +706,283 @@
         }
     }
 
+    /* ============ r15：首页滚动位置快照 / 还原 ============
+       进详情时我们必须把滚动拨到 0（否则图片在屏幕外、只剩评论），这就把首页位置丢了。
+       所以改为「离开前记下来、回来后放回去」。不直接用 scrollTop，因为返回前后
+       内容高度会变（header 重新折叠、图片懒加载），按锚点卡片重算才准。 */
+
+    var homeScrollSnap = null;
+    var restoringScroll = false;
+
+    function scrollerOf() {
+        var se = document.scrollingElement || document.documentElement;
+        if (se && se.scrollHeight > se.clientHeight + 8) {
+            return {el: se, win: true};
+        }
+        var list = ['#exploreFeeds', '.feeds-page', '#mfContainer'];
+        for (var i = 0; i < list.length; i++) {
+            var n = document.querySelector(list[i]);
+            if (!n || n.scrollHeight <= n.clientHeight + 8) {
+                continue;
+            }
+            var oy = '';
+            try {
+                oy = String(window.getComputedStyle(n).overflowY || '');
+            } catch (e) {
+            }
+            if (oy === 'auto' || oy === 'scroll') {
+                return {el: n, win: false};
+            }
+        }
+        return se ? {el: se, win: true} : null;
+    }
+
+    function scrollTopOf(s) {
+        if (!s) {
+            return 0;
+        }
+        if (s.win) {
+            /* 不能用 `scrollTop || pageYOffset`：scrollTop 为 0 时会把另一边的旧值取过来，
+               两处不一致就会误判「站点已恢复」。取两者较大值。 */
+            var a = s.el.scrollTop || 0;
+            var b = window.pageYOffset || 0;
+            return Math.max(0, Math.round(a > b ? a : b));
+        }
+        return Math.max(0, Math.round(s.el.scrollTop || 0));
+    }
+
+    function setScrollTopOf(s, v) {
+        if (!s) {
+            return;
+        }
+        v = Math.max(0, Math.round(v));
+        if (s.win) {
+            try {
+                window.scrollTo(0, v);
+            } catch (e) {
+            }
+            try {
+                s.el.scrollTop = v;
+            } catch (e2) {
+            }
+        } else {
+            try {
+                s.el.scrollTop = v;
+            } catch (e3) {
+            }
+        }
+    }
+
+    /* 卡片 → 稳定标识（note id 优先，退化到 data-index） */
+    function itemKey(el) {
+        if (!el) {
+            return null;
+        }
+        var a = null;
+        try {
+            a = el.querySelector('a[href*="/explore/"],a[href*="/discovery/item/"],'
+                    + 'a[href*="/red_video/"]');
+        } catch (e) {
+        }
+        if (!a && el.getAttribute && el.getAttribute('href')) {
+            a = el;
+        }
+        var href = a && a.getAttribute ? a.getAttribute('href') : null;
+        if (href) {
+            var m = /(?:explore|discovery\/item|red_video)\/([0-9a-zA-Z_-]+)/.exec(href);
+            if (m) {
+                return m[1];
+            }
+            return href;
+        }
+        var idx = el.getAttribute ? el.getAttribute('data-index') : null;
+        return idx != null ? 'idx:' + idx : null;
+    }
+
+    /* 视口内最上方那张卡（跨过顶部边界的算最上），连带它的 top 偏移 */
+    function anchorItem() {
+        var nodes;
+        try {
+            nodes = document.querySelectorAll(ITEM_SELECTOR);
+        } catch (e) {
+            return null;
+        }
+        var vh = window.innerHeight || 640;
+        var best = null;
+        for (var i = 0; i < nodes.length; i++) {
+            var el = nodes[i];
+            var r;
+            try {
+                r = el.getBoundingClientRect();
+            } catch (e2) {
+                continue;
+            }
+            if (!r || r.width < 80 || r.height < 60) {
+                continue;
+            }
+            if (r.bottom <= 2 || r.top >= vh) {
+                continue;
+            }
+            var key = itemKey(el);
+            if (!key) {
+                continue;
+            }
+            if (!best || r.top < best.top) {
+                best = {key: key, top: Math.round(r.top)};
+            }
+        }
+        return best;
+    }
+
+    function findItemByKey(key) {
+        var nodes;
+        try {
+            nodes = document.querySelectorAll(ITEM_SELECTOR);
+        } catch (e) {
+            return null;
+        }
+        for (var i = 0; i < nodes.length; i++) {
+            if (itemKey(nodes[i]) === key) {
+                return nodes[i];
+            }
+        }
+        return null;
+    }
+
+    /* force=false 时，3 秒内已有的快照不覆盖（点卡片记下的那份比路由变化时更准） */
+    function snapshotScroll(force) {
+        var now = Date.now();
+        if (!force && homeScrollSnap && now - homeScrollSnap.at < 3000) {
+            return;
+        }
+        var s = scrollerOf();
+        if (!s) {
+            return;
+        }
+        var a = anchorItem();
+        homeScrollSnap = {
+            top: scrollTopOf(s),
+            key: a ? a.key : null,
+            offset: a ? a.top : 0,
+            at: now
+        };
+    }
+
+    function saveHomeScroll() {
+        if (!isHome()) {
+            return;
+        }
+        snapshotScroll(false);
+    }
+
+    /* 返回首页后还原：多轮校正，用户一动手就放弃（不抢手势） */
+    function restoreHomeScroll() {
+        var snap = homeScrollSnap;
+        if (!snap || restoringScroll) {
+            return;
+        }
+        restoringScroll = true;
+        var cancelled = false;
+        var tries = 0;
+        var deadline = Date.now() + 1600;
+
+        var stop = function (ev) {
+            if (ev && ev.isTrusted === false) {
+                return;
+            }
+            cancelled = true;
+        };
+        var evts = ['touchstart', 'touchmove', 'mousedown', 'wheel', 'keydown'];
+        for (var i = 0; i < evts.length; i++) {
+            try {
+                window.addEventListener(evts[i], stop, {passive: true, once: true});
+            } catch (e) {
+                window.addEventListener(evts[i], stop);
+            }
+        }
+        var cleanup = function () {
+            for (var i = 0; i < evts.length; i++) {
+                try {
+                    window.removeEventListener(evts[i], stop);
+                } catch (e) {
+                }
+            }
+        };
+        var finish = function () {
+            cleanup();
+            restoringScroll = false;
+            homeScrollSnap = null;
+        };
+
+        var lastSet = null;
+
+        var tick = function () {
+            if (cancelled) {
+                finish();
+                return;
+            }
+            var s = scrollerOf();
+            if (!s) {
+                finish();
+                return;
+            }
+            tries++;
+            /* 自检：上一拍是我们写的值，这一拍却变了 —— 说明站点或用户动了滚动，不再干预。
+               （touchstart 之类的事件监听只是辅助，手势可能走别的路径，这里兜住） */
+            var cur0 = scrollTopOf(s);
+            if (lastSet !== null && Math.abs(cur0 - lastSet) > 4) {
+                finish();
+                return;
+            }
+            /* 站点自己已经把位置放回去了，就别再碰 */
+            if (tries === 1 && Math.abs(cur0 - snap.top) <= 4) {
+                finish();
+                return;
+            }
+            var ok = false;
+            if (snap.key) {
+                var target = findItemByKey(snap.key);
+                if (target) {
+                    var r = target.getBoundingClientRect();
+                    setScrollTopOf(s, scrollTopOf(s) + (r.top - snap.offset));
+                    var r2 = target.getBoundingClientRect();
+                    ok = Math.abs(r2.top - snap.offset) <= 2;
+                }
+            }
+            if (!ok) {
+                /* 锚点还没渲染出来（列表重建 / 懒加载中），先按原 scrollTop 落位，
+                   内容不够高时浏览器自己截到最大值，下一轮再校 */
+                setScrollTopOf(s, snap.top);
+            }
+            lastSet = scrollTopOf(s);
+            if ((ok && tries >= 2) || tries >= 8 || Date.now() > deadline) {
+                finish();
+                return;
+            }
+            setTimeout(tick, 130);
+        };
+        setTimeout(tick, 0);
+    }
+
     var lastPath = String(location.pathname || '/');
 
     function apply() {
         var path = String(location.pathname || '/');
         if (path !== lastPath) {
+            var prev = lastPath;
+            var cameFromHome = prev === '/' || prev === '/explore' || prev === '/explore/';
+            var cameFromInner = !cameFromHome && prev !== path;
             lastPath = path;
             if (isNoteDetail()) {
+                if (cameFromHome) {
+                    /* 兜底：卡片不是 <a> 而是 JS 导航时，click 捕获里没记到，这里补一次 */
+                    snapshotScroll(false);
+                }
                 setTimeout(resetScrollForDetail, 0);
                 setTimeout(resetScrollForDetail, 120);
+            } else if (isHome() && cameFromInner) {
+                /* 从详情（或用户主页）回到首页：放回原位置 */
+                restoreHomeScroll();
             }
         }
         if (!isHome()) {
@@ -789,6 +1066,33 @@
             });
             window.addEventListener('popstate', notify);
             window.addEventListener('hashchange', notify);
+        }
+    } catch (e) {
+    }
+
+    /* r15：点卡片那一刻就记下首页滚动位置——捕获阶段执行，早于站点的 pushState/渲染，
+       否则等路由变了再读，scrollTop 可能已经被详情页改过。 */
+    try {
+        if (!window.__btScrollHooked) {
+            window.__btScrollHooked = true;
+            document.addEventListener('click', function (ev) {
+                try {
+                    if (!isHome()) {
+                        return;
+                    }
+                    var t = ev.target;
+                    if (!t || !t.closest) {
+                        return;
+                    }
+                    var a = t.closest('a[href*="/explore/"],a[href*="/discovery/item/"],'
+                            + 'a[href*="/red_video/"]');
+                    if (!a) {
+                        return;
+                    }
+                    saveHomeScroll();
+                } catch (e) {
+                }
+            }, true);
         }
     } catch (e) {
     }
