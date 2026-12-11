@@ -1,9 +1,130 @@
-显示版本：2.1.9
-安装版本码：231
+显示版本：2.2.0
+安装版本码：232
 源码基线：Batared 1.7.19 (117)
 本版源码起点：2.1.0 (222)（该分支本身从 2.0.10/211 起线，未包含 2.0.11~2.0.15 各分支改动）
 包名：com.batared
-构建日期：2026-12-01
+构建日期：2026-12-11
+
+本版变化（2.2.0，相对 2.1.9）：设置入口进网页菜单；顶部下滑刷新；设置页新增标签栏显隐独立入口；
+主页顶栏合并单行+信息流全屏；悬浮式底栏（随滚动/刷新出入）；悬浮球拖动位置记忆。
+
+【新增：设置入口进网页菜单】
+M1 首页右上角三条横线菜单（#small-more-info）里，紧挨「深色模式」下方插入
+   「设置」入口（assets/batared_ui_extend.js），点击调 XhsNativeBridge.openSettings()
+   打开原生设置页；右下角设置悬浮球同步改为默认关闭（完成入口迁移），
+   设置页「悬浮球设置」里仍可手动打开。
+M2 菜单是 Vue 懒渲染（v-if，关闭再开会销毁重建 .information-pad），
+   改为每次按 DOM 实况检查是否已注入 + MutationObserver/定时持续补回，
+   修复「点一次设置后关闭菜单再打开就看不到入口」的问题（r2）。
+M3 r3：注入项改名为「通用设置」；克隆深色模式项时移除其主题切换图标组
+   （.component/.icon/svg），只保留纯文字，避免误带链接/太阳/月亮图标。
+
+【新增：顶部下滑刷新】
+P1 信息流滚到顶部时向下拖动超过阈值（90px），释放后触发刷新，带「释放刷新」提示条。
+P2 复用网页右下角「刷新」悬浮球（div.reload）的官方 fetchFeeds() 逻辑；
+   找不到时回落 XhsNativeBridge.reloadPage()（整页 reload）。
+P3 每次触摸先问原生 isPullRefreshEnabled()：笔记页 / 沉浸浏览 / 媒体查看时不拦手势。
+
+【新增：标签栏显隐独立入口】
+T1 设置页「浏览设置」卡片新增「标签栏显隐」一行，摘要显示当前显示的分栏。
+T2 点击直接打开既有「底栏设置」面板，可独立开关直播 / 点点 / 消息（首页与主页固定）。
+
+【新增：主页顶栏合并单行 + 信息流全屏】
+H1 assets/batared_home_layout.js：仅首页（explore）生效，SPA 离开自动撤销。
+H2 logo / 搜索 / 三条杠只留图标；频道标签栏 fixed 嵌入顶栏同一行，横向可滑、纵向固定。
+H3 信息流左右全屏铺满，底部留出悬浮底栏空间。
+H4 r2：顶栏元素尺寸统一协调——logo/搜索放大镜/三条杠图标同为 24px 高并垂直居中，
+   频道标签文字统一 16px/500 字重，去掉原搜索框的底色圆角块。
+H5 r3：信息流底部留白 68→88px，配合胶囊悬浮底栏。
+H6 r4：去掉小红书 logo（整体隐藏，频道栏左边界前移到 12px）；三条杠菜单图标放大到 32px；
+   频道标签字号 16→14px；信息流底部留白 88→76px。
+H7 r5：三条杠改为 fixed 钉在右上角搜索右边、缩到 24px（与搜索图标一致，去掉误伤下拉菜单的宽泛选择器）；
+   搜索右移让位；频道文字下移 3px 与搜索对齐、右边界 92→96px。
+H8 r6：频道栏强制 justify-content:flex-start 并统一标签右边距 14px、padding 归零
+   （修官方 space-between 把「推荐 / RED」撑到两端、中间大片空白）；去掉频道文字 3px 下移，
+   使频道标签、三条杠、搜索图标统一落在同一行中线；频道栏右边界 96→90px 减少截字。
+H9 r7：频道间距改为 JS 内联 !important 逐项钉死（首项 0、其余统一 18px），
+   根因是 #channel-container 自身即 .channel-scroll-container，官方给 justify-content:center
+   与固定 width:var(--feeds-width)，纯 CSS 被组件内联样式压过，导致「推荐」与第二个标签之间大片空白；
+   三条杠 top 0→3px，与搜索放大镜齐平。
+H10 r8：顶栏只保留频道标签栏——logo、搜索框、三条杠菜单全部不渲染，header 改为透明占位 48px；
+   频道栏占满整宽（left/right:0，首项左距 12px、其余统一 18px）；去掉放大镜伪元素与三条杠定位规则。
+   顶栏内部子元素统一隐藏时用 :not(#channel-container) 排除频道栏，避免误伤。
+H11 r9：1) 去掉页面顶部残留的搜索（放大镜）图标——站点把它挂在 header 之外（fixed 定位），
+   只收 header 子级盖不住；改为按 class/id/aria 关键字 + 顶部 180px 区域位置双重判定再隐藏，
+   搜索入口只保留在原生底栏最左。
+   2) 修「推荐 / RED 间隔过大」的真正根因：官方频道栏内部还有嵌套层级，r7 只给
+   #channel-container 的直接子级写行内样式，真正的 .channel 节点仍在吃官方 space-between /
+   固定 width 样式。r9 改为递归（任意深度）拍平：上层包装节点统一 flex-start / gap:0 /
+   width:auto，标签本体 width:fit-content、flex:0 0 auto、margin/padding 归零，
+   最后用 getBoundingClientRect 实测每个标签位置（按 scrollLeft 折算成内容坐标，滑动不抖），
+   用 position:relative 的 left 偏移把间距拉回统一值（先 12px、其后每档 18px）。
+   即使官方在标签之间垫了不可见的占位元素也能对齐。
+H12 设置页「使用与支持」卡片去掉「官方 QQ 群」「请作者喝杯咖啡」两行（openQqGroup /
+   showCoffeeDialog 方法保留但不再挂载），现为：当前版本 / 悬浮球设置 / 下载管理 /
+   导出日志 / 使用说明与免责声明 / 项目支持。
+H13 r10：频道标签栏整体去掉（不再纠结间距）。header 高度归零（样式 + 行内 !important 双保险，
+   防站点主题注入回写 36px），频道栏 #channel-container display:none，信息流顶到页面最上
+   （#exploreFeeds 顶部留 8px 呼吸位），首页固定看「推荐」；若站点把上次选的栏记成选中态，
+   自动点回第一个标签一次。离开首页时撤销 header 的行内高度，笔记页等不受影响。
+H14 r11：信息流真正通铺到屏幕顶端，去掉顶部空档。header 改为 display:none 彻底不占位，
+   并把 #global / .main-container / .main-content / .feeds-page / #exploreFeeds / #mfContainer
+   整条链的 margin-top、padding-top 用行内 !important 归零（站点给信息流留的顶部 padding 是
+   行内样式，注入的 <style> 压不住，这也是上一版还空一截的原因）；记录每处原值，
+   离开首页（笔记详情等）时逐条撤回，站点自己的 36px 顶栏规则照旧。
+H15 r12：r10/r11 收效为零——空档不是「信息流链上的 padding」造成的，而是顶栏本身没被选中：
+   r8~r11 都用 `#global > .header-container:first-of-type > header.mask-paper` 这条精确层级
+   选择器，实测没命中（DOM 层级不是这样），而频道栏、logo、搜索图标各自被独立规则隐藏了，
+   于是只剩一个白底、约 82dp（logo 行 + 频道行）的 header 壳还挡在顶上，信息流被它盖住、
+   卡片顶部看起来「被切掉一截」。本版改为按类名收：`header.mask-paper`、`.header-container`
+   一律 display:none + 行内 height:0/position:static；仍不放心，再加两道实测兜底：
+   · probeTop() 用 elementsFromPoint 在顶部取样，找出真正压在信息流上的不透明层并隐藏，
+     含信息流内容或整屏高度的容器一律跳过（防误杀 #app）；
+   · tightenTop() 量第一张卡片上边界，若仍有空隙就用负 margin-top 上提，带收敛判断
+     （提了不动就撤回放弃，避免无限上滑）。
+   探测/修正结果写 XhsNativeBridge.log，设置页「导出日志」可见。
+H16 r13：首页右侧两个悬浮入口去掉，刷新改由底栏「首页」承担。
+   · 网页刷新球 .reload 在首页 display:none（元素还在，所以「顶部下滑刷新」和新的
+     底栏刷新仍能 click 它拿站点 fetchFeeds）；另按类名收 #publish-btn / .publish-btn /
+     .publish-entry / .create-note-entry 等发布入口。
+   · 类名猜不到时走几何判定：只扫 #global / body 的直接与次一级子节点，挑「fixed/absolute、
+     贴右（left>60% 屏宽）、尺寸 ≤96dp、带 svg/img/背景图」的小块隐藏，
+     类名含 player/video/live/mask/overlay 的一律跳过。
+   · MainActivity.handleTabClick(Tab.HOME)：已经在首页信息流（不是笔记详情/消息页/搜索页）时
+     再点一次 = 刷新（滚动回顶 + 调 window.__bataredRefresh()，回落 .reload.click()，
+     再回落 reloadPage()）；不在首页才导航回 explore。
+   · ui_extend.js r4 新增 window.__bataredRefresh（= doRefresh），供原生调用。
+
+【新增：悬浮式底栏】
+B1 底栏从 LinearLayout 占位改为 contentHost(FrameLayout) 内 Gravity.BOTTOM 悬浮覆盖，
+   信息流在其下方全屏展示。
+B2 沿用既有滚动通道：下滚看信息流时底栏下滑退出，上滚/回顶弹出；下拉刷新时主动弹回。
+B3 底栏改为胶囊/椭圆造型：左右下三边各留 12dp 空隙、28dp 圆角、淡描边、10dp 悬浮阴影；
+   移除顶部分割线，tab 行左右留白。主题切换走 applyBottomBarCapsule() 保持圆角不再被纯色覆盖。
+B4 退场/入场动画距离、悬浮球避让高度同步加上底部 12dp 外边距，胶囊能完整滑出屏幕。
+B5 缩小版胶囊：左右/下边距 12→8dp、圆角 28→22dp、栏高 58→54dp、tab 左右留白 10→6dp。
+B6 左右收窄居中：左右边距 8→16dp、下边距 8→10dp、圆角 22→30dp（半高全圆润胶囊）。
+B7 改用屏宽比例收窄：左右各留屏宽 19%（栏宽约 62%），替代固定 16dp，任何屏宽下都是明显窄身胶囊。
+B8 胶囊上下加高留白：tab 行高 54→60dp、上下内边距 3dp；退场动画 fallback 60dp、悬浮球避让 68dp 同步。
+B9 底栏宽度改按标签项数动态计算：以「3 项时每项宽度」为基准（屏宽 62% 去掉内边距后三等分），
+   宽度 = 每项基准宽 × 项数 + 内边距，居中悬浮。360dp 屏下 3 项≈223dp/每项 70.3dp，4 项≈293dp，单项宽度不变。
+   设置里增删栏目后自动重算（updateBottomBarWidth）。
+S1 新增底栏最左「搜索」标签（Tab.SEARCH + ic_search.xml），点击弹出浮在胶囊上方的输入条
+   （宽与胶囊对齐、深/浅色自适应、自动聚焦弹键盘），提交后跳
+   https://www.xiaohongshu.com/search_result?keyword=xxx，不依赖网页 DOM；返回键先收输入条。
+S2 启动仍固定加载 https://www.xiaohongshu.com/explore，selectedTab 默认 HOME。
+S3 设置入口收敛：网页三条杠菜单移除后，仅保留长按底栏「主页」进入设置（设置悬浮球默认关闭）。
+
+【新增：悬浮球拖动位置记忆】
+S1 下载/设置/通知三个球拖动结束即保存绝对坐标到 SharedPreferences，
+   下次启动恢复，不再每次回默认右下角。
+S2 在设置里关闭拖拽时清除保存位置并复位；默认位置已抬升，避开悬浮底栏。
+   （设置入口已移入网页菜单，设置球默认关闭，故本次改动影响下载/通知球为主。）
+
+【版本】
+V1 versionName 2.2.0 / versionCode 232；设置页 DISPLAY_BUILD_NUMBER 同步 232。
+
+---
 
 本版变化（2.1.9，相对 2.1.8）：修消息页通知悬浮球消失；设置页多账号卡片和关于应用卡片间距。
 

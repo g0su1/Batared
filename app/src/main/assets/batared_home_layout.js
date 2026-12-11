@@ -1,0 +1,711 @@
+/*
+ * Batared 首页顶栏重构 (2.2.0)
+ *
+ * 效果：
+ *   1. 顶栏（logo / 搜索 / 三条杠 / 频道标签栏）全部不渲染，信息流从屏幕最顶端开始。
+ *   2. 搜索入口在原生底栏最左侧（MainActivity 的 SEARCH tab）。
+ *   3. 首页只出「推荐」信息流，不需要切栏。
+ *
+ * 实现：
+ *   - 只作用于首页（explore）。SPA 切到笔记/搜索/个人页会自动还原。
+ *   - 所有样式挂在 <html>.batared-home-compact 下，随时可整体撤销。
+ *   - r8：顶栏只保留频道标签栏。
+ *   - r9：隐藏 header 之外残留的放大镜；频道栏递归拍平 + 实测对齐。
+ *   - r10：砍掉整条频道标签栏（header 归零、频道栏 display:none）。
+ *   - r11：header 改 display:none，并把页面到信息流整条链的 margin/padding-top 行内归零。
+ *   - r12：上面两轮都没消掉顶部空档，说明空档不是这条链造成的。改成实测定位：
+ *          · probeTop()  用 elementsFromPoint 在顶部几个点位取样，找出真正压在信息流
+ *            上方的那一层（多半是站点另一个顶栏：position:fixed + 白底），如果是覆盖层
+ *            就 display:none；含信息流内容的容器一律不动。
+ *          · tightenTop() 量第一张卡片的上边界到屏幕顶的距离，如果还有空隙，就用
+ *            margin-top 负值把信息流整体上提（带收敛判断：提了不动就撤回并放弃，
+ *            避免无限上滑）。
+ *          · 探测/修正结果写进 XhsNativeBridge.log，设置页「导出日志」能看到。
+ *   - r13：去掉首页右侧两个悬浮入口——网页的刷新球（.reload，刷新改由「点底栏首页」触发）
+ *          和发布/图片按钮（深色圆角方块那类，按「贴右 + fixed/absolute」实测判定）。
+ *          刷新球只是 display:none，元素还在，顶部下滑刷新 / 底栏首页刷新照旧能点它。
+ */
+(function () {
+    var VERSION = '2.2.0-r13';
+    if (window.__bataredHomeLayout === VERSION) {
+        return;
+    }
+    window.__bataredHomeLayout = VERSION;
+
+    var root = document.documentElement;
+    var STYLE_ID = 'batared-home-layout-style';
+    var HOOK = 'batared-home-compact';
+
+    var logged = {};
+
+    function log(msg) {
+        if (logged[msg]) {
+            return;
+        }
+        logged[msg] = 1;
+        try {
+            if (window.XhsNativeBridge && window.XhsNativeBridge.log) {
+                window.XhsNativeBridge.log('[home-layout] ' + msg);
+            }
+        } catch (e) {
+        }
+    }
+
+    var CSS = ''
+            /* ============ 顶栏：整条去掉，信息流顶到屏幕最上 ============ */
+            /* r12：之前按 `#global > .header-container:first-of-type` 这条路走，实际没命中
+               （白底、56dp 高、fixed 在顶上的那层就是它），改成按类名收，不再猜层级 */
+            + 'html.' + HOOK + ' header.mask-paper,'
+            + 'html.' + HOOK + ' .header-container,'
+            + 'html.' + HOOK + ' #global > .header-container:first-of-type{'
+            + 'display:none!important;height:0!important;min-height:0!important;max-height:0!important;'
+            + 'padding:0!important;margin:0!important;border:0!important;'
+            + 'background:transparent!important;box-shadow:none!important;'
+            + 'overflow:visible!important;'
+            + 'position:static!important;top:auto!important;z-index:auto!important;}'
+            + 'html.' + HOOK + ' header.mask-paper > *{display:none!important;}'
+
+            /* ============ 频道标签栏整体隐藏 ============ */
+            + 'html.' + HOOK + ' #channel-container,'
+            + 'html.' + HOOK + ' .channel-container,'
+            + 'html.' + HOOK + ' .channel-scroll-container,'
+            + 'html.' + HOOK + ' .channel-top,'
+            + 'html.' + HOOK + ' #channel-top{'
+            + 'display:none!important;width:0!important;min-width:0!important;'
+            + 'height:0!important;min-height:0!important;max-height:0!important;'
+            + 'margin:0!important;padding:0!important;border:0!important;'
+            + 'overflow:hidden!important;visibility:hidden!important;}'
+
+            /* ============ 去掉小红书 logo ============ */
+            + 'html.' + HOOK + ' a#link-guide,'
+            + 'html.' + HOOK + ' a:has(>img.header-logo),'
+            + 'html.' + HOOK + ' .header-logo-wrapper,'
+            + 'html.' + HOOK + ' img.header-logo{'
+            + 'display:none!important;width:0!important;min-width:0!important;'
+            + 'max-width:0!important;height:0!important;overflow:hidden!important;margin:0!important;}'
+
+            /* ============ 搜索 / 三条杠菜单 / 顶部残留放大镜 ============ */
+            + 'html.' + HOOK + ' .search-layout,'
+            + 'html.' + HOOK + ' .ai-header-input,'
+            + 'html.' + HOOK + ' [class*="search-input-wrapper"],'
+            + 'html.' + HOOK + ' .header-search-container,'
+            + 'html.' + HOOK + ' #small-more-info,'
+            + 'html.' + HOOK + ' .menu-icon-dropdown-nav{'
+            + 'display:none!important;width:0!important;min-width:0!important;'
+            + 'height:0!important;overflow:hidden!important;margin:0!important;padding:0!important;}'
+            + 'html.' + HOOK + ' #search-btn,'
+            + 'html.' + HOOK + ' #search-icon,'
+            + 'html.' + HOOK + ' #search-entry,'
+            + 'html.' + HOOK + ' .search-icon,'
+            + 'html.' + HOOK + ' .icon-search,'
+            + 'html.' + HOOK + ' .search-btn,'
+            + 'html.' + HOOK + ' .search-entry,'
+            + 'html.' + HOOK + ' .magnifier,'
+            + 'html.' + HOOK + ' .magnifier-wrapper,'
+            + 'html.' + HOOK + ' [class*="search-btn"],'
+            + 'html.' + HOOK + ' [class*="searchBtn"],'
+            + 'html.' + HOOK + ' [class*="search-icon"],'
+            + 'html.' + HOOK + ' [class*="searchIcon"],'
+            + 'html.' + HOOK + ' [class*="magnif"]{'
+            + 'display:none!important;width:0!important;min-width:0!important;'
+            + 'height:0!important;min-height:0!important;overflow:hidden!important;'
+            + 'margin:0!important;padding:0!important;border:0!important;}'
+            + 'html.' + HOOK + ' .header-container .pc-btn,'
+            + 'html.' + HOOK + ' .menu > .pc-btn,'
+            + 'html.' + HOOK + ' .menu > div > .channel-btn{display:none!important;}'
+
+            /* ============ 信息流全屏 ============ */
+            + 'html.' + HOOK + ' #global,'
+            + 'html.' + HOOK + ' .main-container,'
+            + 'html.' + HOOK + ' .main-content,'
+            + 'html.' + HOOK + ' .feeds-page,'
+            + 'html.' + HOOK + ' #exploreFeeds,'
+            + 'html.' + HOOK + ' #mfContainer{'
+            + 'width:100vw!important;max-width:100vw!important;'
+            + 'margin-left:0!important;margin-right:0!important;box-sizing:border-box!important;}'
+            + 'html.' + HOOK + ' .feeds-page,'
+            + 'html.' + HOOK + ' #exploreFeeds{padding-top:0!important;margin-top:0!important;}'
+            + 'html.' + HOOK + ' #exploreFeeds,'
+            + 'html.' + HOOK + ' .feeds-page{padding-bottom:84px!important;}'
+
+            /* ============ r13：首页右侧悬浮入口收掉（刷新球 / 发布按钮） ============ */
+            + 'html.' + HOOK + ' .reload,'
+            + 'html.' + HOOK + ' .reload-float,'
+            + 'html.' + HOOK + ' #reload,'
+            + 'html.' + HOOK + ' #publish-btn,'
+            + 'html.' + HOOK + ' .publish-btn,'
+            + 'html.' + HOOK + ' .publish-entry,'
+            + 'html.' + HOOK + ' .create-note-entry,'
+            + 'html.' + HOOK + ' .note-publish-btn{'
+            + 'display:none!important;}';
+
+    function ensureStyle() {
+        var style = document.getElementById(STYLE_ID);
+        if (!style) {
+            style = document.createElement('style');
+            style.id = STYLE_ID;
+            (document.head || root).appendChild(style);
+        }
+        if (style.textContent !== CSS) {
+            style.textContent = CSS;
+        }
+    }
+
+    function isHome() {
+        var path = String(location.pathname || '/');
+        return path === '/' || path === '/explore' || path.indexOf('/explore') === 0;
+    }
+
+    /* ---------------- 行内顶栏压制（站点主题注入会回写 height:36px 行内 !important） ---------------- */
+    var touched = [];
+    var TOP_CHAIN = '#global,.main-container,.main-content,.feeds-page,#exploreFeeds,#mfContainer';
+
+    function remember(el, prop) {
+        var store = el.__btTopOrig;
+        if (!store) {
+            store = el.__btTopOrig = {};
+            touched.push(el);
+        }
+        if (!Object.prototype.hasOwnProperty.call(store, prop)) {
+            store[prop] = el.style.getPropertyValue(prop);
+        }
+    }
+
+    function zero(el, prop) {
+        remember(el, prop);
+        el.style.setProperty(prop, '0', 'important');
+    }
+
+    function flattenTop() {
+        /* r12：按类名找顶栏（`#global > .header-container:first-of-type` 这条路径实际没命中） */
+        var headers = document.querySelectorAll('header.mask-paper,.header-container');
+        for (var i = 0; i < headers.length; i++) {
+            var h = headers[i];
+            remember(h, 'display');
+            h.style.setProperty('display', 'none', 'important');
+            zero(h, 'height');
+            zero(h, 'min-height');
+            zero(h, 'max-height');
+            zero(h, 'padding');
+            zero(h, 'margin');
+            remember(h, 'position');
+            h.style.setProperty('position', 'static', 'important');
+            remember(h, 'top');
+            h.style.setProperty('top', 'auto', 'important');
+        }
+        var chain = document.querySelectorAll(TOP_CHAIN);
+        for (var k = 0; k < chain.length; k++) {
+            zero(chain[k], 'margin-top');
+            zero(chain[k], 'padding-top');
+        }
+    }
+
+    function restoreTop() {
+        for (var i = 0; i < touched.length; i++) {
+            var el = touched[i];
+            var store = el.__btTopOrig;
+            if (!store) {
+                continue;
+            }
+            for (var key in store) {
+                if (!Object.prototype.hasOwnProperty.call(store, key)) {
+                    continue;
+                }
+                if (store[key]) {
+                    el.style.setProperty(key, String(store[key]).replace(/\s*!important\s*$/i, ''), '');
+                } else {
+                    el.style.removeProperty(key);
+                }
+            }
+            el.__btTopOrig = null;
+        }
+        touched.length = 0;
+    }
+
+    /* ---------------- 顶部放大镜兜底 ---------------- */
+    var SEARCHISH = /search|magnif|搜索/i;
+
+    function hideStrayTopSearch() {
+        var nodes;
+        try {
+            nodes = document.querySelectorAll(
+                    '[class*="search"],[class*="Search"],[id*="search"],[id*="magnif"],'
+                    + '[class*="magnif"],[aria-label*="搜索"],[title*="搜索"]');
+        } catch (e) {
+            return;
+        }
+        for (var i = 0; i < nodes.length; i++) {
+            var el = nodes[i];
+            if (!el || el.nodeType !== 1) {
+                continue;
+            }
+            if (el.closest('#exploreFeeds,.feeds-page')) {
+                continue;
+            }
+            var key = String(el.className || '') + ' ' + String(el.id || '') + ' '
+                    + String(el.getAttribute('aria-label') || '') + ' '
+                    + String(el.getAttribute('title') || '');
+            if (!SEARCHISH.test(key)) {
+                continue;
+            }
+            var rect;
+            try {
+                rect = el.getBoundingClientRect();
+            } catch (e2) {
+                continue;
+            }
+            if (!rect || rect.width < 4 || rect.height < 4) {
+                continue;
+            }
+            if (rect.top > 180 || rect.bottom < -20) {
+                continue;
+            }
+            el.style.setProperty('display', 'none', 'important');
+        }
+    }
+
+    /* ---------------- 信息流第一张卡片（量顶部空档用） ---------------- */
+    var ITEM_SELECTOR = '#exploreFeeds .note-item,#exploreFeeds [data-index],'
+            + '#mfContainer .note-item,.feeds-container .note-item,'
+            + '#exploreFeeds section,#exploreFeeds > div > div,#mfContainer > div > div';
+
+    function firstFeedItem() {
+        var best = null;
+        var nodes;
+        try {
+            nodes = document.querySelectorAll(ITEM_SELECTOR);
+        } catch (e) {
+            return null;
+        }
+        for (var i = 0; i < nodes.length; i++) {
+            var el = nodes[i];
+            var r;
+            try {
+                r = el.getBoundingClientRect();
+            } catch (e2) {
+                continue;
+            }
+            if (!r || r.width < 80 || r.height < 60) {
+                continue;
+            }
+            if (!best || r.top < best.top) {
+                best = {el: el, top: r.top, width: r.width};
+            }
+        }
+        return best;
+    }
+
+    function feedRoot() {
+        var node = document.querySelector('#exploreFeeds');
+        if (!node) {
+            node = document.querySelector('.feeds-page');
+        }
+        if (!node) {
+            node = document.querySelector('#mfContainer');
+        }
+        return node;
+    }
+
+    /* ---------------- r12：找出压在顶部的覆盖层 ---------------- */
+    function culpritAt(x, y, item, w) {
+        var stack;
+        try {
+            stack = document.elementsFromPoint ? document.elementsFromPoint(x, y)
+                    : [document.elementFromPoint(x, y)];
+        } catch (e) {
+            return null;
+        }
+        if (!stack) {
+            return null;
+        }
+        for (var i = 0; i < stack.length; i++) {
+            var el = stack[i];
+            if (!el || el.nodeType !== 1) {
+                continue;
+            }
+            var tag = String(el.tagName || '').toLowerCase();
+            if (tag === 'html' || tag === 'body') {
+                continue;
+            }
+            /* 信息流自身（及其容器）绝不动 */
+            if (el.id === 'global' || el.id === 'exploreFeeds' || el.id === 'mfContainer') {
+                continue;
+            }
+            if (el.closest && el.closest('#exploreFeeds,.feeds-page,.feeds-container,#mfContainer')) {
+                continue;
+            }
+            var feed = feedRoot();
+            if (feed && el.contains && el.contains(feed)) {
+                continue;
+            }
+            if (item && (el === item || (el.contains && el.contains(item)))) {
+                continue;
+            }
+            var r;
+            try {
+                r = el.getBoundingClientRect();
+            } catch (e2) {
+                continue;
+            }
+            if (!r || r.width < w * 0.5 || r.height < 8) {
+                continue;
+            }
+            /* 整屏高度的容器（#app 之类）不是顶栏，别误杀 */
+            if (r.height > (window.innerHeight || 640) * 0.6) {
+                continue;
+            }
+            var cs;
+            try {
+                cs = window.getComputedStyle(el);
+            } catch (e3) {
+                continue;
+            }
+            var bg = String(cs.backgroundColor || '');
+            var opaque = bg && bg !== 'transparent'
+                    && !/rgba\(\s*0,\s*0,\s*0,\s*0\s*\)/.test(bg);
+            if (!opaque && String(cs.backgroundImage || 'none') === 'none') {
+                continue;
+            }
+            return el;
+        }
+        return null;
+    }
+
+    function probeTop(item) {
+        if (!item) {
+            return null;
+        }
+        var w = window.innerWidth || 360;
+        var points = [[w * 0.5, 6], [w * 0.5, 20], [w * 0.18, 36], [w * 0.82, 52]];
+        for (var i = 0; i < points.length; i++) {
+            var el = culpritAt(points[i][0], points[i][1], item.el, w);
+            if (el) {
+                return el;
+            }
+        }
+        return null;
+    }
+
+    function killTopCover(item) {
+        var el = probeTop(item);
+        if (!el) {
+            return false;
+        }
+        var desc = (el.tagName || '?') + '#' + (el.id || '') + '.' + String(el.className || '');
+        log('top cover hidden: ' + desc.slice(0, 120));
+        remember(el, 'display');
+        el.style.setProperty('display', 'none', 'important');
+        zero(el, 'height');
+        zero(el, 'min-height');
+        zero(el, 'max-height');
+        return true;
+    }
+
+    /* ---------------- r12：仍有空隙则把信息流整体上提（带收敛保护） ---------------- */
+    function tightenTop(item) {
+        var feed = feedRoot();
+        if (!feed || !item || feed.__btGiveUp) {
+            return;
+        }
+        if ((window.scrollY || window.pageYOffset || 0) > 2) {
+            return;
+        }
+        var gap = Math.round(item.top);
+        /* 以 DOM 上真实的行内 margin-top 为准（站点重渲染会把它抹掉） */
+        var shift = parseFloat(feed.style.getPropertyValue('margin-top')) || 0;
+        feed.__btShift = shift;
+        if (shift !== 0 && typeof feed.__btGapAtShift === 'number'
+                && Math.abs(gap - feed.__btGapAtShift) <= 2) {
+            /* 上提没有让卡片跟着动 → 不是布局空隙，撤回并放弃，避免无限上滑 */
+            if (feed.__btMarginOrig) {
+                feed.style.setProperty('margin-top', feed.__btMarginOrig, 'important');
+            } else {
+                feed.style.removeProperty('margin-top');
+            }
+            feed.__btShift = 0;
+            feed.__btGiveUp = true;
+            log('tighten gave up, gap=' + gap);
+            return;
+        }
+        if (Math.abs(gap) <= 2) {
+            return;
+        }
+        if (typeof feed.__btMarginOrig !== 'string') {
+            feed.__btMarginOrig = feed.style.getPropertyValue('margin-top');
+        }
+        var next = shift - gap;
+        if (next < -160) {
+            next = -160;
+        }
+        if (next > 160) {
+            next = 160;
+        }
+        feed.style.setProperty('margin-top', next + 'px', 'important');
+        feed.__btShift = next;
+        feed.__btGapAtShift = gap;
+        log('tighten gap ' + gap + ' -> ' + next);
+    }
+
+    /* ---------------- 默认「推荐」 ---------------- */
+    var ACTIVE_RE = /active|selected|current|checked/i;
+
+    function isChannelActive(el) {
+        if (!el) {
+            return false;
+        }
+        if (ACTIVE_RE.test(String(el.className || ''))) {
+            return true;
+        }
+        var marks = el.querySelectorAll('[class]');
+        for (var i = 0; i < marks.length; i++) {
+            if (ACTIVE_RE.test(String(marks[i].className || ''))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function ensureDefaultChannel() {
+        if (window.__btChannelPicked) {
+            return;
+        }
+        var bar = document.getElementById('channel-container')
+                || document.querySelector('.channel-scroll-container');
+        if (!bar) {
+            return;
+        }
+        var items = bar.querySelectorAll('.channel');
+        if (items.length < 2) {
+            return;
+        }
+        if (isChannelActive(items[0])) {
+            window.__btChannelPicked = true;
+            return;
+        }
+        for (var i = 1; i < items.length; i++) {
+            if (isChannelActive(items[i])) {
+                window.__btChannelPicked = true;
+                try {
+                    items[0].click();
+                } catch (e) {
+                }
+                return;
+            }
+        }
+    }
+
+    /* r13：首页右侧的悬浮入口（刷新球 / 发布按钮）——站点类名不好猜，
+       这里按「fixed/absolute + 贴右半边 + 不在信息流内」实测判定后隐藏。 */
+    var FLOAT_HINT = /publish|reload|create-note|createNote|post-btn|postBtn/i;
+
+    function hideFloatingRightButtons() {
+        var nodes;
+        try {
+            nodes = document.querySelectorAll(
+                    '[class*="publish"],[class*="Publish"],[class*="reload"],'
+                    + '[class*="createNote"],[class*="create-note"],[id*="publish"],[id*="reload"]');
+        } catch (e) {
+            return;
+        }
+        var w = window.innerWidth || 360;
+        for (var i = 0; i < nodes.length; i++) {
+            var el = nodes[i];
+            if (!el || el.nodeType !== 1) {
+                continue;
+            }
+            if (el.closest && el.closest('#exploreFeeds,.feeds-page,.feeds-container,#mfContainer')) {
+                continue;
+            }
+            var key = String(el.className || '') + ' ' + String(el.id || '');
+            if (!FLOAT_HINT.test(key)) {
+                continue;
+            }
+            var cs;
+            try {
+                cs = window.getComputedStyle(el);
+            } catch (e2) {
+                continue;
+            }
+            if (cs.position !== 'fixed' && cs.position !== 'absolute') {
+                continue;
+            }
+            var r;
+            try {
+                r = el.getBoundingClientRect();
+            } catch (e3) {
+                continue;
+            }
+            if (!r || r.width < 12 || r.height < 12) {
+                continue;
+            }
+            /* 只收贴右边的悬浮入口（左侧的发布入口留给站点自己） */
+            if (r.left < w * 0.55) {
+                continue;
+            }
+            el.style.setProperty('display', 'none', 'important');
+        }
+        hideRightFloatingIcons();
+    }
+
+    /* r13 第二轮：不靠类名的几何判定。悬浮入口一般挂在根节点附近（不会塞进信息流里），
+       所以只扫 #global / body 的直接与次一级子节点：贴右边、尺寸不大、带图标的那类块。 */
+    var FLOAT_SKIP = /player|video|audio|live|danmu|mini|window|mask|curtain|overlay/i;
+
+    function hideRightFloatingIcons() {
+        var nodes;
+        try {
+            nodes = document.querySelectorAll('#global > *, body > *, #global > * > *');
+        } catch (e) {
+            return;
+        }
+        var w = window.innerWidth || 360;
+        var h = window.innerHeight || 640;
+        for (var i = 0; i < nodes.length; i++) {
+            var el = nodes[i];
+            if (!el || el.nodeType !== 1) {
+                continue;
+            }
+            if (el.closest && el.closest('#exploreFeeds,.feeds-page,.feeds-container,#mfContainer')) {
+                continue;
+            }
+            var key = String(el.className || '') + ' ' + String(el.id || '');
+            if (FLOAT_SKIP.test(key)) {
+                continue;
+            }
+            var r;
+            try {
+                r = el.getBoundingClientRect();
+            } catch (e2) {
+                continue;
+            }
+            if (!r || r.width < 16 || r.height < 16) {
+                continue;
+            }
+            /* 只要贴右下角、单个图标大小的悬浮块 */
+            if (r.width > 96 || r.height > 96) {
+                continue;
+            }
+            if (r.left < w * 0.6 || r.top < h * 0.35) {
+                continue;
+            }
+            var cs;
+            try {
+                cs = window.getComputedStyle(el);
+            } catch (e3) {
+                continue;
+            }
+            if (cs.position !== 'fixed' && cs.position !== 'absolute') {
+                continue;
+            }
+            /* 带图标（svg / img / 背景图）才算悬浮按钮，纯色块可能是装饰 */
+            var hasIcon = !!(el.querySelector && el.querySelector('svg,img,i'));
+            if (!hasIcon && String(cs.backgroundImage || 'none') === 'none') {
+                continue;
+            }
+            el.style.setProperty('display', 'none', 'important');
+        }
+    }
+
+    function apply() {
+        if (!isHome()) {
+            if (root.classList.contains(HOOK)) {
+                root.classList.remove(HOOK);
+                try {
+                    restoreTop();
+                } catch (e) {
+                }
+            }
+            return;
+        }
+        ensureStyle();
+        if (!root.classList.contains(HOOK)) {
+            root.classList.add(HOOK);
+        }
+        try {
+            flattenTop();
+        } catch (e) {
+        }
+        try {
+            hideStrayTopSearch();
+        } catch (e) {
+        }
+        try {
+            hideFloatingRightButtons();
+        } catch (e) {
+        }
+        var item = null;
+        try {
+            item = firstFeedItem();
+            /* 覆盖层被摘掉后布局会变，必须重新量一次再决定要不要上提 */
+            if (killTopCover(item)) {
+                item = firstFeedItem();
+            }
+            if (item) {
+                tightenTop(item);
+            }
+        } catch (e) {
+        }
+        try {
+            ensureDefaultChannel();
+        } catch (e) {
+        }
+    }
+
+    try {
+        apply();
+    } catch (e) {
+    }
+
+    /* SPA 走 pushState，没有 onPageFinished；钩路由 + DOM 观察兜底 */
+    try {
+        if (!window.__btHomeRouteHooked) {
+            window.__btHomeRouteHooked = true;
+            var notify = function () {
+                try {
+                    apply();
+                } catch (e) {
+                }
+            };
+            ['pushState', 'replaceState'].forEach(function (name) {
+                var original = history[name];
+                if (typeof original === 'function' && !original.__btHomeWrapped) {
+                    var wrapped = function () {
+                        var result = original.apply(this, arguments);
+                        setTimeout(notify, 0);
+                        return result;
+                    };
+                    wrapped.__btHomeWrapped = true;
+                    history[name] = wrapped;
+                }
+            });
+            window.addEventListener('popstate', notify);
+            window.addEventListener('hashchange', notify);
+        }
+    } catch (e) {
+    }
+
+    var pending = false;
+    try {
+        new MutationObserver(function () {
+            if (pending) {
+                return;
+            }
+            pending = true;
+            setTimeout(function () {
+                pending = false;
+                try {
+                    apply();
+                } catch (e) {
+                }
+            }, 120);
+        }).observe(document.documentElement || document, {childList: true, subtree: true});
+    } catch (e) {
+    }
+
+    setInterval(function () {
+        try {
+            apply();
+        } catch (e) {
+        }
+    }, 1000);
+})();

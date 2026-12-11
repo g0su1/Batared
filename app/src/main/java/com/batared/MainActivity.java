@@ -40,6 +40,8 @@
             import android.view.ViewGroup;
             import android.view.Window;
             import android.view.animation.PathInterpolator;
+            import android.view.inputmethod.EditorInfo;
+            import android.view.inputmethod.InputMethodManager;
             import android.webkit.ConsoleMessage;
             import android.webkit.CookieManager;
             import android.webkit.DownloadListener;
@@ -57,9 +59,12 @@
             import android.webkit.WebSettings;
             import android.webkit.WebView;
             import android.webkit.WebViewClient;
+            import android.view.Gravity;
+            import android.view.KeyEvent;
             import android.widget.Button;
             import android.widget.CheckBox;
             import android.widget.CompoundButton;
+            import android.widget.EditText;
             import android.widget.FrameLayout;
             import android.widget.ImageView;
             import android.widget.LinearLayout;
@@ -92,6 +97,10 @@
                 private static final int BLOB_FAILED = 2;
                 private static final int BLOB_PREPARING = 0;
                 private static final int BLOB_READY = 1;
+                /* 2.2.0：胶囊悬浮底栏的边距与圆角（左右收窄、更圆润） */
+                private static final float BOTTOM_BAR_SIDE_RATIO = 0.19f;
+                private static final int BOTTOM_BAR_BOTTOM_MARGIN_DP = 10;
+                private static final int BOTTOM_BAR_RADIUS_DP = 30;
                 private static final String DESKTOP_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
                 private static final String HOME_URL = "https://www.xiaohongshu.com/explore";
                 private static final String AI_URL = "https://www.xiaohongshu.com/ai_chat";
@@ -130,6 +139,9 @@
                 /* 2.1.1：上一次推给网页的增强配置，用来判断设置页回来要不要重新注入 */
                 private String appliedBoostSignature;
                 private FrameLayout contentHost;
+                /* 2.2.0：底栏搜索——浮在胶囊底栏上方的输入条 */
+                private LinearLayout searchPanel;
+                private EditText searchInput;
                 private volatile String currentMainUrl;
                 private volatile String currentVideoName;
                 private volatile String currentVideoUrl;
@@ -256,7 +268,9 @@
                     LIVE,
                     PUBLISH,
                     MESSAGES,
-                    ME
+                    ME,
+                    /* 2.2.0：底栏最左侧的搜索入口，不占页面栈，点击只弹输入条 */
+                    SEARCH
                 }
 
                 /* 2.0.2：一条历史记录 + 产生它时所在的底栏栏目 */
@@ -334,7 +348,9 @@
                                     "batared_glass.css",
                                     "batared_brand_sweep.js",
                                     "batared_logo_tint.js",
-                                    "batared_download_guard.js"
+                                    "batared_download_guard.js",
+                                    "batared_ui_extend.js",
+                                    "batared_home_layout.js"
                             };
                             java.util.HashMap<String, String> loaded = new java.util.HashMap<>();
                             for (String name : names) {
@@ -371,16 +387,85 @@
                     }
                 }
 
+                /* 2.2.0：悬浮底栏占位高度 = 栏高 + 底部外边距。悬浮球默认位置
+                   需要抬升这个高度，避免被胶囊底栏盖住；底栏隐藏时仍保留抬升，位置稳定。 */
+                private int bottomBarInset() {
+                    int margin = dp(BOTTOM_BAR_BOTTOM_MARGIN_DP);
+                    if (this.bottomBar != null && this.bottomBar.getHeight() > 0) {
+                        return this.bottomBar.getHeight() + margin;
+                    }
+                    return dp(68) + margin;
+                }
+
+                /* 2.2.0：把某颗悬浮球放到「已保存位置」或默认位置。
+                   saved 为 null 时用默认右下角（含底栏抬升）。 */
+                private void applyBallPosition(ImageView ball, int[] saved, int defaultBottomDp) {
+                    if (ball == null) {
+                        return;
+                    }
+                    FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) ball.getLayoutParams();
+                    if (saved != null) {
+                        lp.gravity = 8388659; /* TOP|START，绝对坐标 */
+                        lp.leftMargin = saved[0];
+                        lp.topMargin = saved[1];
+                        lp.rightMargin = 0;
+                        lp.bottomMargin = 0;
+                    } else {
+                        lp.gravity = 8388693; /* BOTTOM|END */
+                        lp.leftMargin = 0;
+                        lp.topMargin = 0;
+                        lp.rightMargin = dp(16);
+                        lp.bottomMargin = dp(defaultBottomDp) + bottomBarInset();
+                    }
+                    ball.setLayoutParams(lp);
+                }
+
+                /* 2.2.0：保存悬浮球拖动后的绝对坐标 */
+                private void saveBallPosition(ImageView ball, String key) {
+                    if (ball == null) {
+                        return;
+                    }
+                    AppSettings.setBallPosition(this, key, ball.getLeft(), ball.getTop());
+                }
+
+                /* 2.2.0：恢复三个悬浮球上次拖动保存的位置。
+                   刚 addView 时视图尚未 layout，用 post 等一帧再放，坐标才准确。 */
+                private void restoreBallPositions() {
+                    final int[] videoPos = AppSettings.getBallPosition(this, AppSettings.BALL_VIDEO);
+                    final int[] settingsPos = AppSettings.getBallPosition(this, AppSettings.BALL_SETTINGS);
+                    final int[] notificationPos = AppSettings.getBallPosition(this, AppSettings.BALL_NOTIFICATION);
+                    if (videoPos == null && settingsPos == null && notificationPos == null) {
+                        return;
+                    }
+                    this.contentHost.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (videoPos != null) {
+                                applyBallPosition(videoDownloadButton, videoPos, 16);
+                            }
+                            if (settingsPos != null) {
+                                applyBallPosition(settingsBallButton, settingsPos, 76);
+                            }
+                            if (notificationPos != null) {
+                                applyBallPosition(notificationBallButton, notificationPos, 126);
+                            }
+                        }
+                    });
+                }
+
 /* 224 */       private void resetFloatingBallPosition() {
 /* 225 */           if (this.videoDownloadButton == null) {
 /* 226 */               return;
                     }
+                    /* 2.2.0：禁用拖拽时清除保存位置，回到默认右下角 */
+                    AppSettings.clearBallPosition(this, AppSettings.BALL_VIDEO);
 /* 229 */           FrameLayout.LayoutParams layoutParams = (FrameLayout.LayoutParams) this.videoDownloadButton.getLayoutParams();
 /* 230 */           layoutParams.gravity = 8388693;
 /* 231 */           layoutParams.leftMargin = BLOB_PREPARING;
 /* 232 */           layoutParams.topMargin = BLOB_PREPARING;
 /* 233 */           layoutParams.rightMargin = dp(16);
-/* 234 */           layoutParams.bottomMargin = dp(16);
+                    /* 2.2.0：底栏悬浮后，默认位置抬到悬浮底栏上方 */
+/* 234 */           layoutParams.bottomMargin = dp(16) + bottomBarInset();
 /* 235 */           this.videoDownloadButton.setLayoutParams(layoutParams);
                 }
 
@@ -388,12 +473,15 @@
 /* 239 */           if (this.settingsBallButton == null) {
 /* 240 */               return;
                     }
+                    /* 2.2.0：禁用拖拽时清除保存位置，回到默认右下角 */
+                    AppSettings.clearBallPosition(this, AppSettings.BALL_SETTINGS);
 /* 243 */           FrameLayout.LayoutParams layoutParams = (FrameLayout.LayoutParams) this.settingsBallButton.getLayoutParams();
 /* 244 */           layoutParams.gravity = 8388693;
 /* 245 */           layoutParams.leftMargin = BLOB_PREPARING;
 /* 246 */           layoutParams.topMargin = BLOB_PREPARING;
 /* 247 */           layoutParams.rightMargin = dp(16);
-/* 248 */           layoutParams.bottomMargin = dp(76);
+                    /* 2.2.0：底栏悬浮后，默认位置抬到悬浮底栏上方 */
+/* 248 */           layoutParams.bottomMargin = dp(76) + bottomBarInset();
 /* 249 */           this.settingsBallButton.setLayoutParams(layoutParams);
                 }
 
@@ -1018,8 +1106,11 @@
 /* 745 */           int i5 = z ? 168 : 130;
                     int iRgb2 = Color.rgb(i5, i5, i5);
 /* 747 */           if (this.bottomBar != null) {
-/* 748 */               this.bottomBar.setBackgroundColor(i2);
+                        /* 2.2.0：胶囊圆角背景，保留悬浮底栏造型 */
+/* 748 */               applyBottomBarCapsule(this.bottomBar, i2);
                     }
+                    /* 2.2.0：搜索输入条跟随深浅色 */
+                    applySearchPanelTheme();
 /* 750 */           if (this.bottomDivider != null) {
 /* 751 */               this.bottomDivider.setBackgroundColor(i3);
                     }
@@ -1069,29 +1160,253 @@
 /* 787 */           setContentView(this.root);
 /* 789 */           this.contentHost = new FrameLayout(this);
 /* 790 */           this.contentHost.setBackgroundColor(Color.WHITE);
-/* 793 */           this.root.addView(this.contentHost, new LinearLayout.LayoutParams(-1, BLOB_PREPARING, 1.0f));
+                    /* 2.2.0：contentHost 占满整屏，底栏作为悬浮层盖在 WebView 底部。
+                       root 仍是纵向 LinearLayout，但只放 contentHost 一个子视图，
+                       这样信息流可以全屏展示，底栏浮在其上方而非占位挤压。 */
+/* 793 */           this.root.addView(this.contentHost, new LinearLayout.LayoutParams(-1, -1, 1.0f));
 /* 795 */           this.bottomBar = createBottomBar();
-/* 796 */           this.root.addView(this.bottomBar, new LinearLayout.LayoutParams(-1, -2));
+                    /* 2.2.0：胶囊悬浮底栏——宽度按标签数量动态计算（详见 bottomBarWidthPx）：
+                       以「三项时每项宽度」为基准，加按钮后整体按项数加宽，单项宽度保持不变。 */
+                    FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(
+                            bottomBarWidthPx(), -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+                    barLp.bottomMargin = dp(BOTTOM_BAR_BOTTOM_MARGIN_DP);
+                    this.contentHost.addView(this.bottomBar, barLp);
+                    /* 2.2.0：搜索输入条浮在胶囊底栏上方，默认隐藏 */
+                    createSearchPanel();
+                }
+
+                /* 2.2.0：底栏横向宽度。
+                   基准：3 项时胶囊宽 = 屏宽 × (1 - 19% × 2) = 屏宽 × 62%，
+                   可用内容宽 = 胶囊宽 - 左右内边距(6dp×2)，每项宽度 = 内容宽 / 3。
+                   实际宽度 = 每项基准宽 × 当前项数 + 内边距，保证加「搜索」后单项不变窄。 */
+                private int bottomBarWidthPx() {
+                    int screenW = getResources().getDisplayMetrics().widthPixels;
+                    int inner = dp(6) * 2;
+                    int count = (this.tabButtons == null || this.tabButtons.isEmpty())
+                            ? 3 : this.tabButtons.size();
+                    float threeWidth = screenW * (1.0f - BOTTOM_BAR_SIDE_RATIO * 2.0f);
+                    float perItem = (threeWidth - inner) / 3.0f;
+                    int width = Math.round(perItem * count + inner);
+                    /* 最窄也要留出 12dp 两侧，避免贴边 */
+                    int maxWidth = screenW - dp(24);
+                    return Math.min(width, maxWidth);
+                }
+
+                /* 标签数量变化（设置里增删栏目）后重新计算胶囊与搜索条宽度 */
+                private void updateBottomBarWidth() {
+                    if (this.bottomBar == null || this.contentHost == null) {
+                        return;
+                    }
+                    ViewGroup.LayoutParams raw = this.bottomBar.getLayoutParams();
+                    if (!(raw instanceof FrameLayout.LayoutParams)) {
+                        return;
+                    }
+                    FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
+                    lp.width = bottomBarWidthPx();
+                    lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+                    lp.leftMargin = 0;
+                    lp.rightMargin = 0;
+                    lp.bottomMargin = dp(BOTTOM_BAR_BOTTOM_MARGIN_DP);
+                    this.bottomBar.setLayoutParams(lp);
+                    /* 搜索输入条与胶囊同宽同位置 */
+                    if (this.searchPanel != null) {
+                        ViewGroup.LayoutParams sraw = this.searchPanel.getLayoutParams();
+                        if (sraw instanceof FrameLayout.LayoutParams) {
+                            FrameLayout.LayoutParams sp = (FrameLayout.LayoutParams) sraw;
+                            sp.width = lp.width;
+                            sp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+                            sp.leftMargin = 0;
+                            sp.rightMargin = 0;
+                            sp.bottomMargin = bottomBarInset() + dp(8);
+                            this.searchPanel.setLayoutParams(sp);
+                        }
+                    }
                 }
 
 /* 801 */       private LinearLayout createBottomBar() {
 /* 802 */           LinearLayout linearLayout = new LinearLayout(this);
 /* 803 */           linearLayout.setOrientation(BLOB_READY);
-/* 804 */           linearLayout.setBackgroundColor(-1);
-                    linearLayout.setBackgroundColor(-1);
-                    linearLayout.setElevation(dp(8));
+                    /* 2.2.0：胶囊圆角背景，颜色由 applyTheme / applyBottomBarCapsule 统一维护 */
+                    applyBottomBarCapsule(linearLayout, this.darkMode ? Color.rgb(29, 32, 38) : -1);
+                    linearLayout.setElevation(dp(10));
 /* 806 */           this.bottomDivider = new View(this);
 /* 807 */           this.bottomDivider.setBackgroundColor(LIGHT_DIVIDER_COLOR);
+                    /* 胶囊栏不需要顶部分割线 */
+                    this.bottomDivider.setVisibility(View.GONE);
 /* 808 */           linearLayout.addView(this.bottomDivider, new LinearLayout.LayoutParams(-1, dp(BLOB_READY)));
 /* 811 */           LinearLayout linearLayout2 = new LinearLayout(this);
 /* 812 */           linearLayout2.setOrientation(BLOB_PREPARING);
 /* 813 */           linearLayout2.setGravity(17);
-/* 812 */           linearLayout2.setPadding(dp(BLOB_FAILED), BLOB_PREPARING, dp(BLOB_FAILED), BLOB_PREPARING);
-                            linearLayout.addView(linearLayout2, new LinearLayout.LayoutParams(-1, dp(62)));
+                    /* 2.2.0：胶囊上下留白加大（行高 54→60dp，上下内边距 3dp） */
+                    linearLayout2.setPadding(dp(6), dp(3), dp(6), dp(3));
+                            linearLayout.addView(linearLayout2, new LinearLayout.LayoutParams(-1, dp(60)));
                     this.bottomTabRow = linearLayout2;
                     this.appliedBottomBarConfig = null;
                     rebuildTabButtons();
 /* 824 */           return linearLayout;
+                }
+
+                /* ================= 2.2.0：底栏搜索输入条 =================
+                   点击底栏最左侧「搜索」弹出，浮在胶囊底栏上方；
+                   提交后跳到小红书搜索结果页。输入条宽度与胶囊底栏一致。 */
+                private void createSearchPanel() {
+                    if (this.contentHost == null || this.searchPanel != null) {
+                        return;
+                    }
+                    LinearLayout panel = new LinearLayout(this);
+                    panel.setOrientation(LinearLayout.HORIZONTAL);
+                    panel.setGravity(Gravity.CENTER_VERTICAL);
+                    panel.setPadding(dp(12), dp(6), dp(6), dp(6));
+                    panel.setElevation(dp(12));
+                    panel.setVisibility(View.GONE);
+
+                    ImageView icon = new ImageView(this);
+                    icon.setImageResource(R.drawable.ic_search);
+                    panel.addView(icon, new LinearLayout.LayoutParams(dp(18), dp(18)));
+
+                    EditText input = new EditText(this);
+                    input.setSingleLine(true);
+                    input.setHint("搜索小红书");
+                    input.setTextSize(15.0f);
+                    input.setBackground(null);
+                    input.setPadding(dp(8), dp(8), dp(8), dp(8));
+                    input.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+                    input.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+                        @Override // android.widget.TextView.OnEditorActionListener
+                        public boolean onEditorAction(TextView textView, int actionId, KeyEvent keyEvent) {
+                            if (actionId == EditorInfo.IME_ACTION_SEARCH
+                                    || (keyEvent != null && keyEvent.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
+                                MainActivity.this.submitSearch();
+                                return true;
+                            }
+                            return false;
+                        }
+                    });
+                    panel.addView(input, new LinearLayout.LayoutParams(0, -2, 1.0f));
+
+                    TextView cancel = new TextView(this);
+                    cancel.setText("取消");
+                    cancel.setTextSize(13.0f);
+                    cancel.setGravity(Gravity.CENTER);
+                    cancel.setPadding(dp(10), dp(6), dp(10), dp(6));
+                    cancel.setOnClickListener(new View.OnClickListener() {
+                        @Override // android.view.View.OnClickListener
+                        public void onClick(View view) {
+                            MainActivity.this.hideSearchPanel();
+                        }
+                    });
+                    panel.addView(cancel, new LinearLayout.LayoutParams(-2, -2));
+
+                    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                            bottomBarWidthPx(), -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+                    lp.bottomMargin = bottomBarInset() + dp(8);
+                    this.contentHost.addView(panel, lp);
+
+                    this.searchPanel = panel;
+                    this.searchInput = input;
+                    applySearchPanelTheme();
+                }
+
+                /* 深/浅色主题下输入条的底色、文字、图标颜色 */
+                private void applySearchPanelTheme() {
+                    if (this.searchPanel == null) {
+                        return;
+                    }
+                    this.searchPanel.setBackground(roundedBackground(
+                            this.darkMode ? Color.rgb(42, 45, 52) : -1, dp(24)));
+                    if (this.searchInput != null) {
+                        this.searchInput.setTextColor(this.darkMode ? -1 : Color.rgb(24, 24, 28));
+                        this.searchInput.setHintTextColor(
+                                this.darkMode ? Color.rgb(138, 142, 150) : Color.rgb(152, 152, 158));
+                    }
+                }
+
+                private void showSearchPanel() {
+                    if (this.contentHost == null) {
+                        return;
+                    }
+                    if (this.searchPanel == null) {
+                        createSearchPanel();
+                    }
+                    if (this.searchPanel == null) {
+                        return;
+                    }
+                    /* 底栏被滚走时先拉回来，输入条才有依托 */
+                    if (this.bottomBarAutoHidden) {
+                        showBottomBarAutomatically();
+                    }
+                    applySearchPanelTheme();
+                    /* 宽度/位置与胶囊底栏对齐（含项数变化后的重算） */
+                    updateBottomBarWidth();
+                    this.searchPanel.setVisibility(View.VISIBLE);
+                    this.searchPanel.bringToFront();
+                    this.searchPanel.setAlpha(0.0f);
+                    this.searchPanel.animate().alpha(1.0f).setDuration(150).start();
+                    if (this.searchInput == null) {
+                        return;
+                    }
+                    this.searchInput.requestFocus();
+                    this.searchInput.postDelayed(new Runnable() {
+                        @Override // java.lang.Runnable
+                        public void run() {
+                            InputMethodManager imm = (InputMethodManager)
+                                    getSystemService(Context.INPUT_METHOD_SERVICE);
+                            if (imm != null && MainActivity.this.searchInput != null) {
+                                imm.showSoftInput(MainActivity.this.searchInput,
+                                        InputMethodManager.SHOW_IMPLICIT);
+                            }
+                        }
+                    }, 120);
+                }
+
+                /* 2.2.0：收起输入条；返回键也走这里 */
+                private void hideSearchPanel() {
+                    if (this.searchPanel == null || this.searchPanel.getVisibility() != View.VISIBLE) {
+                        return;
+                    }
+                    hideSearchKeyboard();
+                    this.searchPanel.animate().alpha(0.0f).setDuration(120).withEndAction(new Runnable() {
+                        @Override // java.lang.Runnable
+                        public void run() {
+                            if (MainActivity.this.searchPanel != null) {
+                                MainActivity.this.searchPanel.setVisibility(View.GONE);
+                            }
+                        }
+                    }).start();
+                }
+
+                private boolean isSearchPanelVisible() {
+                    return this.searchPanel != null && this.searchPanel.getVisibility() == View.VISIBLE;
+                }
+
+                private void hideSearchKeyboard() {
+                    if (this.searchInput == null) {
+                        return;
+                    }
+                    InputMethodManager imm = (InputMethodManager)
+                            getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) {
+                        imm.hideSoftInputFromWindow(this.searchInput.getWindowToken(), 0);
+                    }
+                    this.searchInput.clearFocus();
+                }
+
+                /* 提交搜索：直接跳小红书网页版结果页，不依赖网页 DOM */
+                private void submitSearch() {
+                    if (this.searchInput == null || this.webView == null) {
+                        return;
+                    }
+                    String keyword = this.searchInput.getText() == null
+                            ? "" : this.searchInput.getText().toString().trim();
+                    if (keyword.isEmpty()) {
+                        return;
+                    }
+                    hideSearchKeyboard();
+                    hideSearchPanel();
+                    String url = "https://www.xiaohongshu.com/search_result?keyword="
+                            + Uri.encode(keyword) + "&source=web_search_result_notes";
+                    AppLog.i("Search", "submit keyword len=" + keyword.length());
+                    this.webView.loadUrl(url);
                 }
 
                 /* 1.6.11: 按设置里的底栏配置重建标签（首页、主页固定，中间三个可删可排序） */
@@ -1101,6 +1416,8 @@
                     }
                     this.bottomTabRow.removeAllViews();
                     this.tabButtons.clear();
+                    /* 2.2.0：搜索固定在最左，不属于页面标签，点击只弹输入条 */
+                    addTabButton(this.bottomTabRow, Tab.SEARCH, R.drawable.ic_search, "搜索", false);
                     addTabButton(this.bottomTabRow, Tab.HOME, R.drawable.ic_nav_home, "首页", false);
                     for (String key : AppSettings.getVisibleBottomBarTabs(this).split(",")) {
                         if (AppSettings.TAB_LIVE.equals(key)) {
@@ -1127,6 +1444,8 @@
                     }
                     this.appliedBottomBarConfig = config;
                     rebuildTabButtons();
+                    /* 2.2.0：栏目增删后按新的项数重算胶囊宽度 */
+                    updateBottomBarWidth();
                     AppLog.i("Nav", "bottom bar rebuilt config=" + config);
                 }
 
@@ -1145,13 +1464,13 @@
 /* 845 */           imageView.setImageResource(i);
                     FrameLayout iconPill = new FrameLayout(this);
                     iconPill.setBackground(roundedBackground(Color.TRANSPARENT, dp(18)));
-/* 846 */           if (z) {
+/* 846 */                       if (z) {
 /* 848 */               iconPill.setBackground(roundedBackground(this.brandColor, dp(15)));
-/* 851 */               iconPill.addView(imageView, new FrameLayout.LayoutParams(dp(20), dp(20), 17));
-/* 852 */               linearLayout2.addView(iconPill, new LinearLayout.LayoutParams(dp(42), dp(29)));
+/* 851 */               iconPill.addView(imageView, new FrameLayout.LayoutParams(dp(18), dp(18), 17));
+/* 852 */               linearLayout2.addView(iconPill, new LinearLayout.LayoutParams(dp(40), dp(26)));
                     } else {
-                            iconPill.addView(imageView, new FrameLayout.LayoutParams(dp(22), dp(22), 17));
-                            linearLayout2.addView(iconPill, new LinearLayout.LayoutParams(dp(54), dp(30)));
+                            iconPill.addView(imageView, new FrameLayout.LayoutParams(dp(20), dp(20), 17));
+                            linearLayout2.addView(iconPill, new LinearLayout.LayoutParams(dp(46), dp(28)));
                     }
 /* 857 */           TextView textView = new TextView(this);
 /* 858 */           textView.setText(str);
@@ -1171,7 +1490,13 @@
                     }
                     switch (tab.ordinal()) {
                         case BLOB_PREPARING /* 0 */:
-/* 879 */                   navigateTabUrl(Tab.HOME, "https://www.xiaohongshu.com/explore");
+                            /* 2.2.0：首页右侧的刷新悬浮球已去掉，刷新改由底栏「首页」承担——
+                               已经停在首页信息流时再点一次就是刷新，其它情况照旧回首页 */
+                            if (MainActivity.this.isOnHomeFeed()) {
+                                MainActivity.this.refreshHomeFeed();
+                            } else {
+                                navigateTabUrl(Tab.HOME, "https://www.xiaohongshu.com/explore");
+                            }
                             break;
                         case BLOB_READY /* 1 */:
 /* 882 */                   navigateTabUrl(Tab.LIVE, LIVE_URL);
@@ -1184,6 +1509,10 @@
                             break;
                         case 4:
 /* 891 */                   openProfileTab();
+                            break;
+                        /* 2.2.0：底栏搜索——弹输入条，不切换页面 */
+                        case 5:
+                            MainActivity.this.showSearchPanel();
                             break;
                     }
                 }
@@ -1273,6 +1602,46 @@
                     }
                 }
 
+                /* 2.2.0：当前是不是正停在首页信息流上（笔记详情 / 搜索页 / 消息页都不算）。
+                   点底栏「首页」时靠它判断：在首页就刷新，不在首页才回首页。 */
+                private boolean isOnHomeFeed() {
+                    if (this.webView == null) {
+                        return false;
+                    }
+                    String url = this.webView.getUrl();
+                    if (url == null || url.isEmpty()) {
+                        return false;
+                    }
+                    if (isNotePageUrl(url) || isNoteDetailUrl(url)
+                            || isMessagePageUrl(url)) {
+                        return false;
+                    }
+                    return samePage(url, "https://www.xiaohongshu.com/explore")
+                            || url.indexOf("/explore") >= 0;
+                }
+
+                /* 2.2.0：点底栏「首页」刷新信息流。
+                   网页右下角的刷新球已经隐藏，但元素还在（display:none 不影响 click），
+                   所以优先点它拿站点的 fetchFeeds，再回落整页 reload。 */
+                private void refreshHomeFeed() {
+                    if (this.webView == null) {
+                        return;
+                    }
+                    Haptics.play(this, Haptics.TAP);
+                    AppLog.i("UI", "home tab -> refresh feed");
+                    this.webView.evaluateJavascript(
+                            "(function(){try{"
+                                    + "window.scrollTo(0,0);"
+                                    + "if(typeof window.__bataredRefresh==='function'){"
+                                    + "window.__bataredRefresh();return;}"
+                                    + "var r=document.querySelector('.reload,.reload-float,"
+                                    + "[class*=\"reload\"]');"
+                                    + "if(r&&typeof r.click==='function'){r.click();return;}"
+                                    + "window.XhsNativeBridge.reloadPage();"
+                                    + "}catch(e){try{window.XhsNativeBridge.reloadPage();}catch(e2){}}})();",
+                            null);
+                }
+
                 /* JADX INFO: Access modifiers changed from: private */
 /* 929 */       public void updateSettingsBallVisibility() {
 /* 930 */           if (this.settingsBallButton == null) {
@@ -1348,8 +1717,8 @@
                         return;
                     }
                     this.bottomBarAutoHidden = true;
-                    float distance = this.bottomBar.getHeight() > 0
-                            ? this.bottomBar.getHeight() : dp(59);
+                    float distance = (this.bottomBar.getHeight() > 0
+                            ? this.bottomBar.getHeight() : dp(60)) + dp(BOTTOM_BAR_BOTTOM_MARGIN_DP);
                     this.bottomBar.animate().cancel();
                     this.bottomBar.animate()
                             .translationY(distance)
@@ -1391,8 +1760,8 @@
                     }
                     this.bottomBarAutoHidden = false;
                     this.bottomBar.animate().cancel();
-                    int height = this.bottomBar.getHeight() > 0
-                            ? this.bottomBar.getHeight() : dp(59);
+                    int height = (this.bottomBar.getHeight() > 0
+                            ? this.bottomBar.getHeight() : dp(60)) + dp(BOTTOM_BAR_BOTTOM_MARGIN_DP);
                     this.bottomBar.setVisibility(View.VISIBLE);
                     this.bottomBar.setTranslationY(height);
                     this.bottomBar.setAlpha(0.0f);
@@ -2448,7 +2817,8 @@
 /* 2030 */          this.videoDownloadButton.setOnLongClickListener(new NoteImagesLongClickListener());
 /* 2031 */          FrameLayout.LayoutParams layoutParams = new FrameLayout.LayoutParams(dp(44), dp(44), 8388693);
 /* 2033 */          layoutParams.rightMargin = dp(16);
-/* 2034 */          layoutParams.bottomMargin = dp(16);
+                    /* 2.2.0：底栏悬浮后默认抬升；位置由 restoreBallPositions 统一覆盖 */
+/* 2034 */          layoutParams.bottomMargin = dp(16) + bottomBarInset();
 /* 2035 */          this.contentHost.addView(this.videoDownloadButton, layoutParams);
 /* 2037 */          this.settingsBallButton = new ImageView(this);
 /* 2038 */          this.settingsBallButton.setImageResource(R.drawable.ic_settings);
@@ -2486,7 +2856,8 @@
                     });
 /* 2056 */          FrameLayout.LayoutParams layoutParams2 = new FrameLayout.LayoutParams(dp(40), dp(40), 8388693);
 /* 2059 */          layoutParams2.rightMargin = dp(16);
-/* 2060 */          layoutParams2.bottomMargin = dp(76);
+                    /* 2.2.0：底栏悬浮后默认抬升；位置由 restoreBallPositions 统一覆盖 */
+/* 2060 */          layoutParams2.bottomMargin = dp(76) + bottomBarInset();
 /* 2061 */          this.contentHost.addView(this.settingsBallButton, layoutParams2);
 /* 2063 */          this.notificationBallButton = new ImageView(this);
 /* 2064 */          this.notificationBallButton.setImageResource(R.drawable.ic_notification);
@@ -2509,8 +2880,11 @@
                     this.notificationBallButton.setOnTouchListener(new NotificationBallTouchListener());
 /* 2082 */          FrameLayout.LayoutParams layoutParams3 = new FrameLayout.LayoutParams(dp(44), dp(44), 8388693);
 /* 2085 */          layoutParams3.rightMargin = dp(16);
-/* 2086 */          layoutParams3.bottomMargin = dp(126);
+                    /* 2.2.0：底栏悬浮后默认抬升；位置由 restoreBallPositions 统一覆盖 */
+/* 2086 */          layoutParams3.bottomMargin = dp(126) + bottomBarInset();
 /* 2087 */          this.contentHost.addView(this.notificationBallButton, layoutParams3);
+                    /* 2.2.0：布局完成后恢复三个球上次拖动保存的位置 */
+                    restoreBallPositions();
 /* 2089 */          this.noteCurtain = new View(this);
 /* 2090 */          this.noteCurtain.setBackground(createNoteCurtainBackground());
 /* 2091 */          this.noteCurtain.setVisibility(8);
@@ -2612,6 +2986,17 @@
 /* 2195 */          gradientDrawable.setColor(i);
 /* 2196 */          gradientDrawable.setCornerRadius(i2);
 /* 2197 */          return gradientDrawable;
+                }
+
+                /* 2.2.0：给胶囊底栏套圆角背景 + 淡描边（主题切换时也走这里，避免 setBackgroundColor 冲掉圆角） */
+                private void applyBottomBarCapsule(LinearLayout bar, int color) {
+                    if (bar == null) {
+                        return;
+                    }
+                    int stroke = this.darkMode ? Color.rgb(60, 64, 72) : Color.rgb(226, 226, 230);
+                    GradientDrawable gd = roundedBackground(color, dp(BOTTOM_BAR_RADIUS_DP));
+                    gd.setStroke(dp(1), stroke);
+                    bar.setBackground(gd);
                 }
 
 /* 2198 */      final class AppWebViewClient extends WebViewClient {
@@ -2766,6 +3151,10 @@
 /* 88 */                MainActivity.this.injectMobileHelpers(webView);
 /* 88 */                MainActivity.this.injectNoteDownloadGuard(webView);
 /* 88 */                MainActivity.this.injectProfileNavigationGuard(webView);
+                        /* 2.2.0：设置入口注入网页菜单 + 顶部下滑刷新 */
+/* 88 */                MainActivity.this.injectUiExtend(webView);
+                        /* 2.2.0：首页顶栏合并单行 + 信息流全屏 */
+/* 88 */                MainActivity.this.injectHomeLayout(webView);
 /* 88 */                MainActivity.this.injectBrandSkin(webView);
 /* 88 */                MainActivity.this.injectBottomBarAutoHide(webView);
 /* 88 */                MainActivity.this.applyImmersiveMode(str);
@@ -4340,6 +4729,32 @@
                     webView.evaluateJavascript(script, null);
                 }
 
+                /* 2.2.0：网页菜单设置入口 + 顶部下滑刷新 */
+                private void injectUiExtend(WebView webView) {
+                    if (webView == null) {
+                        return;
+                    }
+                    String script = readAppAsset("batared_ui_extend.js");
+                    if (script == null || script.isEmpty()) {
+                        AppLog.e("UI", "ui extend asset missing", null);
+                        return;
+                    }
+                    webView.evaluateJavascript(script, null);
+                }
+
+                /* 2.2.0：首页顶栏合并为一行 + 信息流全屏 */
+                private void injectHomeLayout(WebView webView) {
+                    if (webView == null) {
+                        return;
+                    }
+                    String script = readAppAsset("batared_home_layout.js");
+                    if (script == null || script.isEmpty()) {
+                        AppLog.e("UI", "home layout asset missing", null);
+                        return;
+                    }
+                    webView.evaluateJavascript(script, null);
+                }
+
 /* 4338 */      final class TabButton {
                     final ImageView icon;
                     final FrameLayout iconPill;
@@ -4562,6 +4977,10 @@
 /* 4564 */                      if (!this.dragging && !this.longPressTriggered) {
 /* 4565 */                          view.performClick();
                                 }
+                                /* 2.2.0：拖动结束保存位置，下次不再回默认 */
+                                if (this.dragging) {
+                                    saveBallPosition((ImageView) view, AppSettings.BALL_VIDEO);
+                                }
 /* 4567 */                      this.target = null;
 /* 4568 */                      this.longPressTriggered = false;
                                 return true;
@@ -4643,6 +5062,10 @@
 /* 4631 */                      if (!this.dragging && !this.longPressTriggered) {
 /* 4632 */                          view.performClick();
                                 }
+                                /* 2.2.0：拖动结束保存位置，下次不再回默认 */
+                                if (this.dragging) {
+                                    saveBallPosition((ImageView) view, AppSettings.BALL_SETTINGS);
+                                }
 /* 4634 */                      this.dragging = false;
                                 this.target = null;
                                 this.longPressTriggered = false;
@@ -4706,6 +5129,10 @@
                             case MainActivity.BLOB_READY /* 1 */:
                                 if (!this.dragging) {
                                     view.performClick();
+                                }
+                                /* 2.2.0：拖动结束保存位置，下次不再回默认 */
+                                if (this.dragging) {
+                                    saveBallPosition((ImageView) view, AppSettings.BALL_NOTIFICATION);
                                 }
                                 this.dragging = false;
                                 return true;
@@ -5142,6 +5569,41 @@
                         });
                     }
 
+                    /* 2.2.0：网页菜单里的「设置」入口 */
+                    @JavascriptInterface
+                    public void openSettings() {
+                        MainActivity.this.runOnUiThread(new Runnable() {
+                            @Override // java.lang.Runnable
+                            public void run() {
+                                AppLog.i("Settings", "web menu settings click");
+                                MainActivity.this.openSettings();
+                            }
+                        });
+                    }
+
+                    /* 2.2.0：下滑刷新兜底（网页 .reload 找不到时整页 reload） */
+                    @JavascriptInterface
+                    public void reloadPage() {
+                        MainActivity.this.runOnUiThread(new Runnable() {
+                            @Override // java.lang.Runnable
+                            public void run() {
+                                WebView webView = MainActivity.this.webView;
+                                if (webView != null) {
+                                    AppLog.i("UI", "pull refresh -> webView.reload");
+                                    webView.reload();
+                                }
+                            }
+                        });
+                    }
+
+                    /* 2.2.0：下滑刷新开关，跟随主页 tab（笔记/沉浸等页面不拦手势） */
+                    @JavascriptInterface
+                    public boolean isPullRefreshEnabled() {
+                        return !MainActivity.this.notePageActive
+                                && !MainActivity.this.fullPageImmersiveActive
+                                && !MainActivity.this.mediaViewerActive;
+                    }
+
                     @JavascriptInterface
 /* 5110 */          public void onJsError(String str, String str2, int i) {
 /* 5111 */              AppLog.e("JS", str + " @ " + str2 + ":" + i, null);
@@ -5454,6 +5916,11 @@
 
                 @Override // android.app.Activity
 /* 5378 */      public void onBackPressed() {
+                    /* 2.2.0：搜索输入条开着时，返回键先收输入条 */
+                    if (isSearchPanelVisible()) {
+                        hideSearchPanel();
+                        return;
+                    }
 /* 5379 */          if (this.customView != null) {
 /* 5380 */              hideVideoView();
 /* 5381 */              return;

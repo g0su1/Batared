@@ -55,7 +55,7 @@
                 private static final String ALIPAY_PACKAGE = "com.eg.android.AlipayGphone";
                 private static final String ALIPAY_QR_URL = "https://qr.alipay.com/fkx11954raq5fqdad2rh489";
                 private static final int BRAND_COLOR = Color.rgb(255, 36, 66);
-                private static final int DISPLAY_BUILD_NUMBER = 231;
+                private static final int DISPLAY_BUILD_NUMBER = 232;
                 private static final int SECRET_TAP_COUNT = 7;
                 private static final long SECRET_TAP_WINDOW_MS = 1200;
                 public static final String EXTRA_DARK_MODE = "extra_dark_mode";
@@ -250,6 +250,14 @@
                                     }
                                 }
                             });
+                    /* 2.2.0：标签栏显隐独立入口，直接管理底部「直播/点点/消息」的显隐 */
+                    this.bottomBarSummaryView = addInfoRow(linearLayoutCreateCard2, "标签栏显隐",
+                            bottomBarSummary(), true, new View.OnClickListener() {
+                                @Override // android.view.View.OnClickListener
+                                public void onClick(View view) {
+                                    SettingsActivity.this.showBottomBarSettingsDialog();
+                                }
+                            });
                     /* 2.1.7：护眼模式从「显示」并进来 */
                     addEyeCareRow(linearLayoutCreateCard2);
                     /* 2.1.7：阅读增强从单独分组并进来 */
@@ -305,18 +313,7 @@
 /* 47 */                    SettingsActivity.this.showAgreementDialog();
                         }
                     });
-/* 253 */           addInfoRow(linearLayoutCreateCard3, "官方 QQ 群", getString(R.string.official_qq_group), true, new View.OnClickListener() { // from class: com.batared.SettingsActivity.7
-                        @Override // android.view.View.OnClickListener
-/* 260 */               public void onClick(View view) {
-/* 47 */                    SettingsActivity.this.openQqGroup();
-                        }
-                    });
-/* 264 */           addInfoRow(linearLayoutCreateCard3, "请作者喝杯咖啡", "微信 / 支付宝", true, new View.OnClickListener() { // from class: com.batared.SettingsActivity.8
-                        @Override // android.view.View.OnClickListener
-/* 271 */               public void onClick(View view) {
-/* 47 */                    SettingsActivity.this.showCoffeeDialog();
-                        }
-                    });
+/* 2.2.0 */        /* r9：按需求去掉「官方 QQ 群」「请作者喝杯咖啡」两行 */
 /* 2.1.0 */        addInfoRow(linearLayoutCreateCard3, "项目支持", "项目赞助 / 技术支持", true, new View.OnClickListener() {
                         @Override // android.view.View.OnClickListener
 /* 2.1.0 */            public void onClick(View view) {
@@ -1369,7 +1366,7 @@
 /* 724 */                   Toast.makeText(settingsActivity, str, !z ? 1 : 0).show();
                         }
                     });
-/* 740 */           addSwitchRow(linearLayout2, "显示设置悬浮球", "默认开启；点击悬浮球进入设置", AppSettings.isSettingsBallEnabled(this), new CompoundButton.OnCheckedChangeListener() { // from class: com.batared.SettingsActivity.13
+/* 740 */           addSwitchRow(linearLayout2, "显示设置悬浮球", "2.2.0 起默认关闭；设置入口在网页右上角菜单", AppSettings.isSettingsBallEnabled(this), new CompoundButton.OnCheckedChangeListener() { // from class: com.batared.SettingsActivity.13
                         @Override // android.widget.CompoundButton.OnCheckedChangeListener
 /* 748 */               public void onCheckedChanged(CompoundButton compoundButton, boolean z) {
                             String str;
@@ -1378,7 +1375,7 @@
 /* 753 */                   if (z) {
 /* 754 */                       str = "已显示设置悬浮球";
                             } else {
-/* 755 */                       str = "已关闭设置悬浮球\n长按底栏「主页」可再次进入设置";
+/* 755 */                       str = "已关闭设置悬浮球\n网页右上角菜单可进入设置";
                             }
 /* 757 */                   Toast.makeText(settingsActivity, str, !z ? 1 : 0).show();
                         }

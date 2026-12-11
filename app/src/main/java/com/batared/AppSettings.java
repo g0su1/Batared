@@ -38,6 +38,10 @@
                 public static final int BALL_LONG_ACCOUNTS = 0;
                 public static final int BALL_LONG_TOOLKIT = 1;
                 public static final String PREFS_NAME = "batared_prefs";
+                /* 2.2.0：三个悬浮球拖动后的绝对位置（相对 contentHost 左上） */
+                private static final String KEY_BALL_POS_VIDEO = "ball_pos_video_v1";
+                private static final String KEY_BALL_POS_SETTINGS = "ball_pos_settings_v1";
+                private static final String KEY_BALL_POS_NOTIFICATION = "ball_pos_notification_v1";
 
 /* 15 */        private AppSettings() {
                 }
@@ -112,8 +116,9 @@
                                     ? action : BALL_LONG_TOOLKIT).apply();
                 }
 
-/* 39 */        public static boolean isSettingsBallEnabled(Context context) {
-/* 40 */            return preferences(context).getBoolean(KEY_SETTINGS_BALL_ENABLED, true);
+/* 39 */        /* 2.2.0：设置入口移到网页右上角菜单，悬浮球默认关闭；设置里仍可手动打开 */
+        public static boolean isSettingsBallEnabled(Context context) {
+/* 40 */            return preferences(context).getBoolean(KEY_SETTINGS_BALL_ENABLED, false);
                 }
 
 /* 43 */        public static void setSettingsBallEnabled(Context context, boolean z) {
@@ -127,6 +132,62 @@
 /* 53 */        public static void setSettingsBallDraggable(Context context, boolean z) {
 /* 56 */            preferences(context).edit().putBoolean(KEY_SETTINGS_BALL_DRAGGABLE, z).apply();
                 }
+
+                /* 2.2.0：悬浮球拖动位置。x/y 为相对 contentHost 的 left/top（px）。
+                   hasX 为 false 表示从未保存过，调用方应回落到默认右下角位置。 */
+                public static int[] getBallPosition(Context context, String ball) {
+                    String key = ballPositionKey(ball);
+                    if (key == null) {
+                        return null;
+                    }
+                    String raw = preferences(context).getString(key, "");
+                    if (raw == null || raw.length() == 0) {
+                        return null;
+                    }
+                    try {
+                        String[] parts = raw.split(",");
+                        if (parts.length == 2) {
+                            return new int[]{Integer.parseInt(parts[0]), Integer.parseInt(parts[1])};
+                        }
+                    } catch (Exception e) {
+                    }
+                    return null;
+                }
+
+                public static void setBallPosition(Context context, String ball, int x, int y) {
+                    String key = ballPositionKey(ball);
+                    if (key == null) {
+                        return;
+                    }
+                    preferences(context).edit()
+                            .putString(key, x + "," + y)
+                            .apply();
+                }
+
+                public static void clearBallPosition(Context context, String ball) {
+                    String key = ballPositionKey(ball);
+                    if (key == null) {
+                        return;
+                    }
+                    preferences(context).edit().remove(key).apply();
+                }
+
+                private static String ballPositionKey(String ball) {
+                    if (BALL_VIDEO.equals(ball)) {
+                        return KEY_BALL_POS_VIDEO;
+                    }
+                    if (BALL_SETTINGS.equals(ball)) {
+                        return KEY_BALL_POS_SETTINGS;
+                    }
+                    if (BALL_NOTIFICATION.equals(ball)) {
+                        return KEY_BALL_POS_NOTIFICATION;
+                    }
+                    return null;
+                }
+
+                public static final String BALL_VIDEO = "video";
+                public static final String BALL_SETTINGS = "settings";
+                public static final String BALL_NOTIFICATION = "notification";
 
 /* 59 */        public static boolean isImmersiveBrowsingEnabled(Context context) {
 /* 60 */            return preferences(context).getBoolean(KEY_IMMERSIVE_BROWSING, false);
