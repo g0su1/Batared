@@ -12,14 +12,14 @@ if (keystorePropertiesFile.exists()) {
 
 android {
     namespace 'com.batared'
-    compileSdk 34
+    compileSdk 37
 
     defaultConfig {
         applicationId 'com.batared'
         minSdk 24
-        targetSdk 34
-        versionCode 234
-        versionName '2.2.2'
+        targetSdk 37
+        versionCode 235
+        versionName '2.3.0'
         vectorDrawables.useSupportLibrary = true
     }
 
@@ -59,11 +59,11 @@ android {
             keystorePropertiesFile.exists() ? signingConfigs.batared : signingConfigs.debug
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
     }
 
-    lintOptions {
+    lint {
         abortOnError false
     }
 

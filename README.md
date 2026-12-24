@@ -20,15 +20,15 @@
 
 ## 构建
 
-环境要求：JDK 17、Android SDK Platform 34、Gradle 8.11.1（wrapper 已内置，无需单独安装）。
+环境要求：JDK 17、Android SDK Platform 37、Gradle 9.8.1（wrapper 已内置，无需单独安装）。
 
 ```bash
-git clone https://github.com/XiaoshengTongxue/Batared.git
+git clone https://github.com/g0su1/Batared.git
 cd Batared
 
-# 调试包
-./gradlew assembleStandardDebug
-# 产物：app/build/outputs/apk/standard/debug/app-standard-debug.apk
+# Release 包
+./gradlew assembleStandardRelease
+# 产物：app/build/outputs/apk/standard/release/app-standard-release.apk
 ```
 
 两个 product flavor：
@@ -84,7 +84,19 @@ app/src/main/
 
 ## 版本
 
-当前 `2.2.2`（versionCode 234）。逐版变更见 [README-Batared.md](README-Batared.md) 与 [VERSION.txt](VERSION.txt)。
+当前 `2.3.0`（versionCode 235）。
+
+### 最近版本变更
+
+| 版本 | 变更内容 |
+|---|---|
+| 2.3.0 (235) | 基础依赖统一升级：Gradle 9.8.1、AGP 9.4.1、compileSdk/targetSdk 37、JDK 17；移除 manifest 中的 `uses-sdk` 以适配 AGP 9；更新构建与发布说明 |
+| 2.2.2 (234) | 从详情页返回首页时回到原来那张笔记的位置 |
+| 2.2.1 (233) | 修复详情页被顶掉、看大图后返回直接回首页 |
+| 2.2.0 (232) | 极简首页 + 胶囊底栏 + 底栏首页单击刷新 |
+| 2.1.9 (231) | 修复消息页通知悬浮球、设置页卡片间距 |
+
+更完整的逐版记录见 [VERSION.txt](VERSION.txt)。
 
 ## 免责声明
 
@@ -93,11 +105,6 @@ app/src/main/
 3. 不收集、不上传账号密码；登录状态与 Cookie 保存在本机 WebView 中。
 4. 请勿将本应用用于侵权、自动化爬取、恶意操作或其他违法活动。
 5. 网页内容、商标及品牌归原权利人所有，本项目与小红书官方无任何关联。
-
-## 支持
-
-- 项目赞助：精锐的豹勇士
-- 技术支持：吉姆
 
 ## License
 
