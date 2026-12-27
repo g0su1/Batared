@@ -855,3 +855,20 @@ H19 r15：从详情返回首页时回到原来那张笔记的位置，不再跳�
    资产    Batared-2.2.2-arm64-v8a.apk  768,721 B  state=uploaded
            sha256 b96cbdd34097d55521975168c83b788794ba5ab6bc6f2b8babf5a4efeb3944bc
    匿名下载回比对 sha256 一致；aapt2 badging 234-2.2.2。
+
+H20 2.3.1 (236) / 2.3.2 (237)：握姿刷新球 + 系统栏避让 + 预测性返回修复。
+   2.3.1：
+   · 参考同目录 PiliPlusPlus 2.3.4，MainActivity 新增「单手握持跟随刷新球」：
+     直径 0.8 英寸（≈50dp）、贴边 4dp、默认右侧中部，透明度 0.8 / 滑动 0.35；
+     单指距边缘 ≤ 屏宽 30% 判定单手握持，左右手切换立即镜像且纵向位置不动；
+     同一高度带（±18% 屏高）连续有效滑动 3 次定位；点击回顶并刷新信息流；
+     底栏/搜索条/其它悬浮球与多点触控均排除。设置→悬浮球设置新增开关，默认开。
+   · targetSdk 37 下 Android 15+ 强制 edge-to-edge，状态栏压住网页顶栏：
+     非沉浸态 setDecorFitsSystemWindows(true)，沉浸态仍全屏；非首页顶栏 36→44px。
+   · 前序修复：点帖子侧滑返回桌面（r16 首页滚动快照持久化 + 返回链路内容页兜底）。
+   2.3.2：
+   · 根因定位：2.3.0 升 targetSdk 37 后，Android 15+ 默认启用预测性返回，
+     系统直接「返回桌面」，完全绕过 Activity.onBackPressed()，2.2.3 的兜底未执行。
+     修法：AndroidManifest.xml 显式 android:enableOnBackInvokedCallback="false"，
+     onCreate 中 API 33+ 额外注册 OnBackInvokedCallback 转调 onBackPressed()。
+   · 底栏整体上抬：BOTTOM_BAR_BOTTOM_MARGIN_DP 10 → 22，悬浮球/搜索条同步跟随。

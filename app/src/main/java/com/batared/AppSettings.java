@@ -31,6 +31,8 @@
                 public static final String KEY_HAPTIC_FEEDBACK = "haptic_feedback_v1";
                 /* 2.0.17：消息页通知悬浮球独立开关，不再跟随其它悬浮球 */
                 public static final String KEY_NOTIFICATION_BALL_ENABLED = "notification_ball_enabled_v1";
+                /* 2.3.1：首页单手握持跟随刷新悬浮球（默认开，与 PiliPlusPlus 行为一致） */
+                public static final String KEY_GRIP_REFRESH_BALL_ENABLED = "grip_refresh_ball_enabled_v1";
                 /* 2.0.17：原生主题——不注入自绘壳 UI、不做主题色修饰，直接用官方网页外观 */
                 public static final String KEY_NATIVE_THEME = "native_theme_v1";
                 /* 2.1.7：长按设置球打开什么。默认笔记工具，也可改成多账号 */
@@ -77,6 +79,15 @@
 
                 public static void setNotificationBallEnabled(Context context, boolean z) {
                     preferences(context).edit().putBoolean(KEY_NOTIFICATION_BALL_ENABLED, z).apply();
+                }
+
+                /* 2.3.1：首页握姿刷新悬浮球，默认开启 */
+                public static boolean isGripRefreshBallEnabled(Context context) {
+                    return preferences(context).getBoolean(KEY_GRIP_REFRESH_BALL_ENABLED, true);
+                }
+
+                public static void setGripRefreshBallEnabled(Context context, boolean z) {
+                    preferences(context).edit().putBoolean(KEY_GRIP_REFRESH_BALL_ENABLED, z).apply();
                 }
 
                 /* 2.0.17：原生主题，默认关闭（关闭=保留现有的自绘壳 UI 与主题色） */

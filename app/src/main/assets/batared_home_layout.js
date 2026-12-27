@@ -35,9 +35,12 @@
  *          改法：点卡片那一刻（click 捕获阶段，早于站点 pushState）记下滚动量与
  *          「视口最上方那张卡（note id）」作为锚点；返回首页后按锚点还原，
  *          多轮校正 + 用户一滑动就立即放弃，不会把人拽回去。
+ *   - r16：快照同步落原生 SharedPreferences。若 WebView history 为空被迫 loadUrl
+ *          重新加载首页，页面内存里的快照会随页面销毁，改由原生读回后再还原；
+ *          同时原生 performBack 对详情页不再直接退出 Activity 回桌面。
  */
 (function () {
-    var VERSION = '2.2.0-r15';
+    var VERSION = '2.2.0-r16';
     if (window.__bataredHomeLayout === VERSION) {
         return;
     }
@@ -866,6 +869,15 @@
             offset: a ? a.top : 0,
             at: now
         };
+        /* r16：同步落原生，供「history 为空 → loadUrl 重载首页」时读回 */
+        try {
+            var bridge = window.XhsNativeBridge;
+            if (bridge && typeof bridge.saveHomeScroll === 'function') {
+                bridge.saveHomeScroll(homeScrollSnap.top, homeScrollSnap.key || '',
+                        homeScrollSnap.offset);
+            }
+        } catch (e) {
+        }
     }
 
     function saveHomeScroll() {
@@ -912,6 +924,13 @@
             cleanup();
             restoringScroll = false;
             homeScrollSnap = null;
+            try {
+                var bridge = window.XhsNativeBridge;
+                if (bridge && typeof bridge.clearHomeScroll === 'function') {
+                    bridge.clearHomeScroll();
+                }
+            } catch (e) {
+            }
         };
 
         var lastSet = null;
@@ -1037,8 +1056,47 @@
         }
     }
 
+    /* r16：页面刚加载完时，若内存里没有快照，从原生读回上次保存的首页位置。
+       SPA 返回不会走这里（页面没销毁，homeScrollSnap 还在内存里）。 */
+    function loadPersistedSnap() {
+        if (homeScrollSnap || !isHome()) {
+            return;
+        }
+        try {
+            var bridge = window.XhsNativeBridge;
+            if (!bridge || typeof bridge.getHomeScroll !== 'function') {
+                return;
+            }
+            var raw = bridge.getHomeScroll();
+            if (!raw || typeof raw !== 'string') {
+                return;
+            }
+            var parts = raw.split(',');
+            if (parts.length < 3) {
+                return;
+            }
+            var top = parseFloat(parts[0]);
+            var offset = parseFloat(parts[2]);
+            if (!isFinite(top) || top < 0) {
+                return;
+            }
+            homeScrollSnap = {
+                top: top,
+                key: parts[1] || null,
+                offset: isFinite(offset) ? offset : 0,
+                at: Date.now()
+            };
+            setTimeout(restoreHomeScroll, 80);
+        } catch (e) {
+        }
+    }
+
     try {
         apply();
+    } catch (e) {
+    }
+    try {
+        loadPersistedSnap();
     } catch (e) {
     }
 

@@ -99,8 +99,19 @@
                 private static final int BLOB_READY = 1;
                 /* 2.2.0：胶囊悬浮底栏的边距与圆角（左右收窄、更圆润） */
                 private static final float BOTTOM_BAR_SIDE_RATIO = 0.19f;
-                private static final int BOTTOM_BAR_BOTTOM_MARGIN_DP = 10;
+                /* 2.3.2：底栏整体上抬，底边距 10dp → 22dp（悬浮球与搜索条跟随） */
+                private static final int BOTTOM_BAR_BOTTOM_MARGIN_DP = 22;
                 private static final int BOTTOM_BAR_RADIUS_DP = 30;
+                /* 2.3.1：单手握持跟随刷新悬浮球（对齐 PiliPlusPlus 规则） */
+                /* 直径 0.8 英寸，按 Android 160dp/inch 换算 ≈ 50dp */
+                private static final int GRIP_BALL_DIAMETER_DP = 50;
+                private static final int GRIP_BALL_EDGE_INSET_DP = 4;
+                private static final float GRIP_BALL_OPACITY = 0.8f;
+                private static final float GRIP_BALL_SCROLL_OPACITY = 0.35f;
+                private static final float GRIP_ONE_HAND_EDGE_RATIO = 0.30f;
+                private static final int GRIP_SWIPE_MIN_DP = 24;
+                private static final float GRIP_SAME_POS_TOLERANCE = 0.18f;
+                private static final int GRIP_SWIPE_STREAK_THRESHOLD = 3;
                 private static final String DESKTOP_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
                 private static final String HOME_URL = "https://www.xiaohongshu.com/explore";
                 private static final String AI_URL = "https://www.xiaohongshu.com/ai_chat";
@@ -155,6 +166,16 @@
                 private boolean floatingBallEnabled;
                 /* 2.0.17：通知悬浮球独立开关；原生主题（关闭自绘壳 UI 与主题色修饰） */
                 private boolean notificationBallEnabled = true;
+                /* 2.3.1：首页握姿刷新球状态 */
+                private ImageView gripRefreshBall;
+                private boolean gripRefreshBallEnabled = true;
+                private boolean gripLeftHand;
+                private Float gripAnchorY;
+                private boolean gripScrolling;
+                private Runnable gripScrollIdleRunnable;
+                private Float gripStreakAnchorRatio;
+                private final java.util.List<Float> gripStreakSamples = new java.util.ArrayList<>();
+                private final java.util.HashMap<Integer, GripTrack> gripTracks = new java.util.HashMap<>();
                 private boolean nativeTheme;
                 private boolean fullPageImmersiveActive;
                 private boolean immersiveBrowsingEnabled;
@@ -310,6 +331,18 @@
 /* 199 */           AppLog.init(getApplicationContext());
                     liveInstance = new java.lang.ref.WeakReference<>(this);
 /* 200 */           AppLog.i("App", "MainActivity onCreate");
+                    /* 2.3.2：双保险——即便系统启用了预测性返回，也让返回手势走我们自己的
+                       onBackPressed() 链路，而不是系统默认「返回桌面」。 */
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                                new android.window.OnBackInvokedCallback() {
+                                    @Override
+                                    public void onBackInvoked() {
+                                        MainActivity.this.onBackPressed();
+                                    }
+                                });
+                    }
                     /* 2.0.7：<=2.0.6 的「不再提示」是全局布尔，升级后仍会静音所有版本。
                        第一次启动时清掉它，改为按版本跳过；真要永久关闭去设置页长按。 */
                     if (AppSettings.migrateLegacyUpdatePrompt(getApplicationContext())) {
@@ -380,6 +413,10 @@
 /* 218 */           this.settingsBallEnabled = AppSettings.isSettingsBallEnabled(this);
 /* 219 */           this.settingsBallDraggable = true;
                     this.notificationBallEnabled = AppSettings.isNotificationBallEnabled(this);
+                    this.gripRefreshBallEnabled = AppSettings.isGripRefreshBallEnabled(this);
+                    if (!this.gripRefreshBallEnabled) {
+                        resetGripBallMemory();
+                    }
                     this.nativeTheme = AppSettings.isNativeThemeEnabled(this);
 /* 221 */           this.immersiveBrowsingEnabled = AppSettings.isImmersiveBrowsingEnabled(this);
                     this.hideBottomBarOnScroll = AppSettings.isHideBottomBarOnScroll(this);
@@ -1072,7 +1109,14 @@
 /* 709 */       private void applySystemBars() {
 /* 710 */           boolean z = this.mediaViewerActive;
                     int i = BLOB_PREPARING;
-                    if (z || this.fullPageImmersiveActive) {
+                    boolean immersive = z || this.fullPageImmersiveActive;
+                    /* 2.3.1：Android 15+（targetSdk 37）强制 edge-to-edge，状态栏会直接压住
+                       网页顶栏（个人主页的 Batared 标题 / 搜索 / 菜单被挡住，显得很窄）。
+                       非沉浸态让 DecorView 为系统栏留出空间，沉浸态仍保持全屏。 */
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        getWindow().setDecorFitsSystemWindows(!immersive);
+                    }
+                    if (immersive) {
 /* 711 */               getWindow().getDecorView().setSystemUiVisibility(5894);
 /* 718 */               getWindow().setStatusBarColor(BLOB_PREPARING);
 /* 719 */               getWindow().setNavigationBarColor(BLOB_PREPARING);
@@ -1100,6 +1144,7 @@
                     /* 2.0.17：下载球与通知球同步深浅色配色，别只换设置球 */
                     applyBallTheme(this.videoDownloadButton);
                     applyBallTheme(this.notificationBallButton);
+                    applyBallTheme(this.gripRefreshBall);
 /* 742 */           int i2 = z ? Color.rgb(29, 32, 38) : -1;
                     int canvasColor = z ? Color.rgb(21, 23, 27) : Color.WHITE;
 /* 743 */           int i3 = z ? DARK_DIVIDER_COLOR : LIGHT_DIVIDER_COLOR;
@@ -1160,7 +1205,7 @@
 /* 785 */           this.root.setOrientation(BLOB_READY);
 /* 786 */           this.root.setBackgroundColor(Color.WHITE);
 /* 787 */           setContentView(this.root);
-/* 789 */           this.contentHost = new FrameLayout(this);
+/* 789 */           this.contentHost = new GripAwareHost(this);
 /* 790 */           this.contentHost.setBackgroundColor(Color.WHITE);
                     /* 2.2.0：contentHost 占满整屏，底栏作为悬浮层盖在 WebView 底部。
                        root 仍是纵向 LinearLayout，但只放 contentHost 一个子视图，
@@ -1683,6 +1728,281 @@
                     AppLog.i("Ball", "notification -> " + z + " url=" + AppLog.safeUrl(url));
                 }
 
+                /* ================= 2.3.1：单手握持跟随刷新悬浮球 =================
+                   对齐 PiliPlusPlus 的最终规则：
+                   · 直径 0.8 英寸（≈50dp），贴屏幕左右边缘 4dp，默认右侧中部；
+                   · 单指落在距边缘 ≤ 屏宽 30% 处判定单手握持，左右手切换立即镜像，纵向位置不动；
+                   · 同一高度带（±18% 屏高）连续有效上滑/下滑 3 次，把球移到这 3 次的平均高度；
+                   · 上下滑动时降到 35% 透明度，静止 350ms 后回到 80%；
+                   · 点击球 = 回到信息流顶部并刷新；底栏 / 搜索条 / 其它悬浮球上的触控不参与判定。 */
+                private static final class GripTrack {
+                    final float startY;
+                    boolean oneHand;
+                    final boolean onBall;
+                    float maxDeltaY;
+
+                    GripTrack(float startY, boolean oneHand, boolean onBall) {
+                        this.startY = startY;
+                        this.oneHand = oneHand;
+                        this.onBall = onBall;
+                    }
+                }
+
+                /* 只观察触摸、不拦截，避免影响 WebView 与底栏任何手势 */
+                private final class GripAwareHost extends FrameLayout {
+                    GripAwareHost(Context context) {
+                        super(context);
+                    }
+
+                    @Override
+                    public boolean dispatchTouchEvent(MotionEvent ev) {
+                        observeGripTouch(ev);
+                        return super.dispatchTouchEvent(ev);
+                    }
+                }
+
+                private void createGripRefreshBall() {
+                    ImageView ball = new ImageView(this);
+                    ball.setImageResource(R.drawable.ic_refresh);
+                    ball.setPadding(dp(12), dp(12), dp(12), dp(12));
+                    ball.setContentDescription("刷新");
+                    ball.setClickable(true);
+                    ball.setFocusable(true);
+                    ball.setAlpha(GRIP_BALL_OPACITY);
+                    ball.setElevation(dp(6));
+                    applyBallTheme(ball);
+                    ball.setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View view) {
+                            Haptics.play(MainActivity.this, Haptics.TAP);
+                            AppLog.i("Ball", "grip refresh click");
+                            refreshHomeFeed();
+                        }
+                    });
+                    int diameter = dp(GRIP_BALL_DIAMETER_DP);
+                    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                            diameter, diameter, Gravity.TOP | Gravity.START);
+                    this.contentHost.addView(ball, lp);
+                    this.gripRefreshBall = ball;
+                    this.contentHost.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            applyGripBallPosition();
+                        }
+                    });
+                }
+
+                private void resetGripStreak() {
+                    this.gripStreakAnchorRatio = null;
+                    this.gripStreakSamples.clear();
+                }
+
+                private void resetGripBallMemory() {
+                    this.gripLeftHand = false;
+                    this.gripAnchorY = null;
+                    this.gripTracks.clear();
+                    resetGripStreak();
+                    setGripScrolling(false);
+                }
+
+                private void setGripScrolling(boolean scrolling) {
+                    if (this.gripRefreshBall == null || this.gripScrolling == scrolling) {
+                        return;
+                    }
+                    this.gripScrolling = scrolling;
+                    this.gripRefreshBall.setAlpha(scrolling
+                            ? GRIP_BALL_SCROLL_OPACITY : GRIP_BALL_OPACITY);
+                    if (this.gripScrollIdleRunnable != null) {
+                        this.gripRefreshBall.removeCallbacks(this.gripScrollIdleRunnable);
+                        this.gripScrollIdleRunnable = null;
+                    }
+                    if (scrolling) {
+                        this.gripScrollIdleRunnable = new Runnable() {
+                            @Override
+                            public void run() {
+                                gripScrollIdleRunnable = null;
+                                setGripScrolling(false);
+                            }
+                        };
+                        this.gripRefreshBall.postDelayed(this.gripScrollIdleRunnable, 350L);
+                    }
+                }
+
+                private float defaultGripMiddleY() {
+                    int radius = dp(GRIP_BALL_DIAMETER_DP) / 2;
+                    float topLimit = dp(8) + radius;
+                    float bottomLimit = this.contentHost.getHeight() - dp(8) - radius;
+                    return (topLimit + Math.max(topLimit, bottomLimit)) / 2f;
+                }
+
+                private void applyGripBallPosition() {
+                    if (this.gripRefreshBall == null || this.contentHost == null) {
+                        return;
+                    }
+                    int hostW = this.contentHost.getWidth();
+                    int hostH = this.contentHost.getHeight();
+                    if (hostW <= 0 || hostH <= 0) {
+                        return;
+                    }
+                    int radius = dp(GRIP_BALL_DIAMETER_DP) / 2;
+                    int inset = dp(GRIP_BALL_EDGE_INSET_DP);
+                    float centerX = this.gripLeftHand
+                            ? inset + radius : hostW - inset - radius;
+                    float topLimit = dp(8) + radius;
+                    float bottomLimit = hostH - dp(8) - radius;
+                    float maxY = Math.max(topLimit, bottomLimit);
+                    float centerY = this.gripAnchorY == null
+                            ? (topLimit + maxY) / 2f
+                            : Math.max(topLimit, Math.min(maxY, this.gripAnchorY));
+                    FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) this.gripRefreshBall.getLayoutParams();
+                    lp.gravity = Gravity.TOP | Gravity.START;
+                    lp.leftMargin = Math.round(centerX - radius);
+                    lp.topMargin = Math.round(centerY - radius);
+                    lp.rightMargin = 0;
+                    lp.bottomMargin = 0;
+                    this.gripRefreshBall.setLayoutParams(lp);
+                }
+
+                private void updateGripBallVisibility() {
+                    if (this.gripRefreshBall == null) {
+                        return;
+                    }
+                    boolean visible = this.gripRefreshBallEnabled
+                            && hasAcceptedAgreement()
+                            && isOnHomeFeed()
+                            && !this.mediaViewerActive
+                            && !this.fullPageImmersiveActive
+                            && this.customView == null;
+                    this.gripRefreshBall.setVisibility(visible ? View.VISIBLE : View.GONE);
+                    if (visible) {
+                        applyGripBallPosition();
+                    } else {
+                        this.gripTracks.clear();
+                        setGripScrolling(false);
+                    }
+                }
+
+                private boolean isGripExcludedArea(float localX, float localY) {
+                    int pad = dp(4);
+                    View[] views = {this.bottomBar, this.searchPanel,
+                            this.videoDownloadButton, this.settingsBallButton,
+                            this.notificationBallButton};
+                    for (View v : views) {
+                        if (v != null && v.getVisibility() == View.VISIBLE
+                                && localX >= v.getLeft() - pad && localX <= v.getRight() + pad
+                                && localY >= v.getTop() - pad && localY <= v.getBottom() + pad) {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+
+                private void observeGripTouch(MotionEvent ev) {
+                    if (this.gripRefreshBall == null || this.contentHost == null
+                            || !this.gripRefreshBallEnabled
+                            || this.gripRefreshBall.getVisibility() != View.VISIBLE
+                            || !isOnHomeFeed()) {
+                        if (!this.gripTracks.isEmpty()) {
+                            this.gripTracks.clear();
+                        }
+                        return;
+                    }
+                    int action = ev.getActionMasked();
+                    int index = ev.getActionIndex();
+                    int pointerId = ev.getPointerId(index);
+                    int[] loc = new int[2];
+                    this.contentHost.getLocationOnScreen(loc);
+                    int hostW = this.contentHost.getWidth();
+                    int hostH = this.contentHost.getHeight();
+                    if (hostW <= 0 || hostH <= 0) {
+                        return;
+                    }
+                    float localX = ev.getRawX(index) - loc[0];
+                    float localY = ev.getRawY(index) - loc[1];
+
+                    if (action == MotionEvent.ACTION_DOWN
+                            || action == MotionEvent.ACTION_POINTER_DOWN) {
+                        float bx = this.gripRefreshBall.getLeft() + this.gripRefreshBall.getWidth() / 2f;
+                        float by = this.gripRefreshBall.getTop() + this.gripRefreshBall.getHeight() / 2f;
+                        boolean onBall = (float) Math.hypot(localX - bx, localY - by)
+                                <= dp(GRIP_BALL_DIAMETER_DP) / 2f + dp(8);
+                        boolean excluded = isGripExcludedArea(localX, localY);
+                        float nearestEdge = Math.min(
+                                Math.min(localX, hostW - localX),
+                                Math.min(localY, hostH - localY));
+                        boolean oneHand = this.gripTracks.isEmpty() && !onBall && !excluded
+                                && nearestEdge <= hostW * GRIP_ONE_HAND_EDGE_RATIO;
+                        if (!oneHand) {
+                            for (GripTrack track : this.gripTracks.values()) {
+                                track.oneHand = false;
+                            }
+                        }
+                        boolean isLeft = localX <= hostW / 2f;
+                        if (oneHand && this.gripLeftHand != isLeft) {
+                            this.gripLeftHand = isLeft;
+                            resetGripStreak();
+                            if (this.gripAnchorY == null) {
+                                this.gripAnchorY = defaultGripMiddleY();
+                            }
+                            applyGripBallPosition();
+                        }
+                        this.gripTracks.put(pointerId, new GripTrack(localY, oneHand, onBall));
+                        return;
+                    }
+
+                    if (action == MotionEvent.ACTION_MOVE) {
+                        float minSwipe = dp(GRIP_SWIPE_MIN_DP);
+                        for (int i = 0; i < ev.getPointerCount(); i++) {
+                            GripTrack track = this.gripTracks.get(ev.getPointerId(i));
+                            if (track == null) {
+                                continue;
+                            }
+                            float dy = Math.abs((ev.getRawY(i) - loc[1]) - track.startY);
+                            if (dy > track.maxDeltaY) {
+                                track.maxDeltaY = dy;
+                            }
+                            if (dy >= minSwipe) {
+                                setGripScrolling(true);
+                            }
+                        }
+                        return;
+                    }
+
+                    if (action == MotionEvent.ACTION_UP
+                            || action == MotionEvent.ACTION_POINTER_UP) {
+                        GripTrack track = this.gripTracks.remove(pointerId);
+                        if (track != null && track.oneHand && !track.onBall
+                                && track.maxDeltaY >= dp(GRIP_SWIPE_MIN_DP)) {
+                            float ratio = localY / hostH;
+                            if (this.gripStreakAnchorRatio == null
+                                    || Math.abs(ratio - this.gripStreakAnchorRatio) > GRIP_SAME_POS_TOLERANCE) {
+                                this.gripStreakAnchorRatio = ratio;
+                                this.gripStreakSamples.clear();
+                                this.gripStreakSamples.add(localY);
+                            } else {
+                                this.gripStreakSamples.add(localY);
+                            }
+                            if (this.gripStreakSamples.size() >= GRIP_SWIPE_STREAK_THRESHOLD) {
+                                float sum = 0f;
+                                for (Float sample : this.gripStreakSamples) {
+                                    sum += sample;
+                                }
+                                this.gripAnchorY = sum / this.gripStreakSamples.size();
+                                applyGripBallPosition();
+                                resetGripStreak();
+                            }
+                        }
+                        return;
+                    }
+
+                    if (action == MotionEvent.ACTION_CANCEL) {
+                        this.gripTracks.remove(pointerId);
+                        if (this.gripTracks.isEmpty()) {
+                            setGripScrolling(false);
+                        }
+                    }
+                }
+
                 private void updateBottomBarAutoHide(boolean shouldHide) {
                     if (this.bottomBar == null) {
                         return;
@@ -1791,6 +2111,7 @@
 /* 963 */               hideVideoDownloadButton();
                     }
 /* 965 */           applyImmersiveMode(str);
+                    updateGripBallVisibility();
                     /* 2.1.9：每次路由 / 页面变化都重算通知球。
                        登录页 -> /chat 的首屏、/chat -> /notification、笔记详情返回消息页
                        都走这里，不再依赖底栏 tab 变化才刷新。 */
@@ -2556,6 +2877,7 @@
                         }
                     }
 /* 1844 */          updateNotificationBallVisibility();
+                    updateGripBallVisibility();
                 }
 
                 /* JADX INFO: Access modifiers changed from: private */
@@ -2680,6 +3002,12 @@
                     WebHistoryItem curItem = list.getItemAtIndex(index);
                     String prevUrl = prevItem == null ? null : prevItem.getUrl();
                     String curUrl = curItem == null ? this.currentMainUrl : curItem.getUrl();
+                    /* 2.2.3：内容页（笔记详情 / 用户主页）后退一律放行。
+                       内容页 URL 通常不在 tabFrames 里，若把它判成跨栏就会走
+                       handleTabBoundaryBack，连按两次直接退出到桌面。 */
+                    if (isNotePageUrl(curUrl)) {
+                        return true;
+                    }
                     Tab curOwner = tabOwnerOfFrame(curUrl);
                     if (curOwner == null) {
                         curOwner = structuralTabOfUrl(curUrl);
@@ -2705,6 +3033,11 @@
 
                 /** 到栏目首屏还想返回：第一次提示，连按两次退出 */
                 private void handleTabBoundaryBack() {
+                    /* 2.2.3：内容页绝不能在边界退出逻辑里 finish 掉 Activity */
+                    if (isNotePageUrl(this.webView == null ? null : this.webView.getUrl())) {
+                        navigateTabUrl(Tab.HOME, "https://www.xiaohongshu.com/explore");
+                        return;
+                    }
                     long now = SystemClock.uptimeMillis();
                     if (this.lastTabBackBlockedAt > 0L && now - this.lastTabBackBlockedAt < 2500L) {
                         this.lastTabBackBlockedAt = 0L;
@@ -2885,6 +3218,9 @@
                     /* 2.2.0：底栏悬浮后默认抬升；位置由 restoreBallPositions 统一覆盖 */
 /* 2086 */          layoutParams3.bottomMargin = dp(126) + bottomBarInset();
 /* 2087 */          this.contentHost.addView(this.notificationBallButton, layoutParams3);
+                    /* 2.3.1：单手握持跟随刷新球——常驻首页，贴左右边缘，
+                       握姿镜像 + 同一高度带连续滑动 3 次定位，点击回顶并刷新 */
+                    createGripRefreshBall();
                     /* 2.2.0：布局完成后恢复三个球上次拖动保存的位置 */
                     restoreBallPositions();
 /* 2089 */          this.noteCurtain = new View(this);
@@ -2900,6 +3236,7 @@
 /* 2103 */          this.contentHost.addView(this.noteFadeOverlay, new FrameLayout.LayoutParams(-1, -1));
 /* 2106 */          updateSettingsBallVisibility();
 /* 2107 */          updateNotificationBallVisibility();
+                    updateGripBallVisibility();
                 }
 
 /* 2110 */      private LinearLayout createLoadingOverlay() {
@@ -4375,6 +4712,7 @@
                     /* 2.0.17：三个球统一走 applyBallTheme，深色下一起变柔和 */
                     applyBallTheme(this.videoDownloadButton);
                     applyBallTheme(this.notificationBallButton);
+                    applyBallTheme(this.gripRefreshBall);
                     if (this.loadingBrandText != null) {
                         this.loadingBrandText.setTextColor(this.brandColor);
                     }
@@ -5598,6 +5936,47 @@
                         });
                     }
 
+                    /* 2.2.3：首页滚动位置快照持久化。
+                       SPA 返回时快照留在页面内存里即可；当 WebView history 为空、
+                       被迫 loadUrl 重新加载首页时，靠这三个方法把位置跨页面带回来。 */
+                    @JavascriptInterface
+                    public void saveHomeScroll(final double top, final String key, final double offset) {
+                        try {
+                            MainActivity.this.getSharedPreferences("batared_home_scroll", 0)
+                                    .edit()
+                                    .putFloat("top", (float) top)
+                                    .putString("key", key == null ? "" : key)
+                                    .putFloat("offset", (float) offset)
+                                    .putLong("at", System.currentTimeMillis())
+                                    .apply();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+
+                    @JavascriptInterface
+                    public String getHomeScroll() {
+                        try {
+                            SharedPreferences sp = MainActivity.this.getSharedPreferences("batared_home_scroll", 0);
+                            long at = sp.getLong("at", 0L);
+                            if (at <= 0L || System.currentTimeMillis() - at > 10L * 60L * 1000L) {
+                                return "";
+                            }
+                            return sp.getFloat("top", 0f) + "," + sp.getString("key", "")
+                                    + "," + sp.getFloat("offset", 0f);
+                        } catch (Throwable t) {
+                            return "";
+                        }
+                    }
+
+                    @JavascriptInterface
+                    public void clearHomeScroll() {
+                        try {
+                            MainActivity.this.getSharedPreferences("batared_home_scroll", 0)
+                                    .edit().clear().apply();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+
                     /* 2.2.0：下滑刷新开关，跟随主页 tab（笔记/沉浸等页面不拦手势） */
                     @JavascriptInterface
                     public boolean isPullRefreshEnabled() {
@@ -5983,6 +6362,15 @@
                             handleTabBoundaryBack();
                         }
                     } else {
+                        /* 2.2.3：内容页却已没有 WebView 历史（history 被 replaceState
+                           覆盖 / 异常重建等）时，绝不直接退出 Activity 回桌面，
+                           兜底导航回信息流首页，再由首页脚本还原点击前的位置。 */
+                        String curForBack = this.webView == null ? null : this.webView.getUrl();
+                        if (isNotePageUrl(curForBack)) {
+                            AppLog.i("Nav", "detail back with empty history -> home");
+                            navigateTabUrl(Tab.HOME, "https://www.xiaohongshu.com/explore");
+                            return;
+                        }
 /* 5392 */              super.onBackPressed();
                     }
                 }

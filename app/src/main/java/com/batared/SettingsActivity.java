@@ -1393,6 +1393,19 @@
                                             Toast.LENGTH_SHORT).show();
                                 }
                             });
+                    /* 2.3.1：首页单手握持跟随刷新悬浮球，与 PiliPlusPlus 一致 */
+                    addSwitchRow(linearLayout2, "单手握持刷新悬浮球",
+                            "首页按握姿贴边显示 0.8cm 刷新球，连滑 3 次定位",
+                            AppSettings.isGripRefreshBallEnabled(this),
+                            new CompoundButton.OnCheckedChangeListener() {
+                                @Override // android.widget.CompoundButton.OnCheckedChangeListener
+                                public void onCheckedChanged(CompoundButton compoundButton, boolean z) {
+                                    AppSettings.setGripRefreshBallEnabled(SettingsActivity.this, z);
+                                    Toast.makeText(SettingsActivity.this,
+                                            z ? "已开启握姿刷新球" : "已关闭握姿刷新球",
+                                            Toast.LENGTH_SHORT).show();
+                                }
+                            });
 /* 773 */                    /* 2.1.7：长按设置球跳哪儿，默认笔记工具，可改成多账号 */
                     this.ballLongPressSummaryView = addInfoRow(linearLayout2,
                             "长按设置球打开", ballLongPressName(), true,

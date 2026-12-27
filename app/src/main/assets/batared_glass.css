@@ -121,11 +121,12 @@ html[data-theme="dark"] .feeds-page {
   background-color: #15171b !important;
 }
 
+/* 2.3.1：非首页顶栏加高到 44px，配合系统状态栏留白，避免被挤窄 */
 #global > .header-container:first-of-type,
 #global > .header-container:first-of-type > header.mask-paper {
-  height: 36px !important;
-  min-height: 36px !important;
-  max-height: 36px !important;
+  height: 44px !important;
+  min-height: 44px !important;
+  max-height: 44px !important;
   padding-top: 0 !important;
   padding-bottom: 0 !important;
   align-items: center !important;
